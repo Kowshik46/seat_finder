@@ -1,8 +1,8 @@
-# seat_finder
+# Seat Finder
 
 **Get a phone alert when good seats open up for a sold-out show on BookMyShow.**
 
-Premium screens (IMAX, PCX, Dolby, HDR by Barco) sell out in minutes. After that, seats come back a few at a time as cinemas release blocked rows and people cancel. seat_finder watches those shows and only alerts you about seats worth having: **back rows, middle of the row, next to each other**. Tap the alert and you land on the seat map.
+Premium screens (IMAX, PCX, Dolby, HDR by Barco) sell out in minutes. After that, seats come back a few at a time as cinemas release blocked rows and people cancel. Seat Finder watches those shows and only alerts you about seats worth having: **back rows, middle of the row, next to each other**. Tap the alert and you land on the seat map.
 
 ![Dashboard](docs/dashboard.png)
 
@@ -18,7 +18,7 @@ flowchart LR
 ```
 
 - **Finds shows itself.** You pick cinemas, screens, movies and dates. Shows added later are picked up and alerted too.
-- **Reads the seat map.** BookMyShow draws seats on a canvas, so seat_finder reads its pixels: green = free, grey = sold. It works for any hall layout.
+- **Reads the seat map.** BookMyShow draws seats on a canvas, so Seat Finder reads its pixels: green = free, grey = sold. It works for any hall layout.
 - **"Good" is configurable.** By default: 2 seats together, in the back 60% of rows, in the middle 50% of the row.
 - **Dashboard.** Shows every show's status and history, plus alerts and logs, and lets you choose what to watch. When you add a cinema or movie, it checks BookMyShow first and asks you to confirm what it found.
 
