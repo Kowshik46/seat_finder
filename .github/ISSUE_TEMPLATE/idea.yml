@@ -1,0 +1,8 @@
+name: Idea
+description: A feature or improvement
+body:
+  - type: textarea
+    attributes:
+      label: What would you like it to do, and why?
+    validations:
+      required: true

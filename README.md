@@ -1,5 +1,7 @@
 # Seat Finder
 
+[![test](https://github.com/Kowshik46/seat_finder/actions/workflows/test.yml/badge.svg)](https://github.com/Kowshik46/seat_finder/actions/workflows/test.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Get a phone alert when good seats open up for a sold-out show on BookMyShow.**
 
 Premium screens (IMAX, PCX, Dolby, HDR by Barco) sell out in minutes. After that, seats come back a few at a time as cinemas release blocked rows and people cancel. Seat Finder watches those shows and only alerts you about seats worth having: **back rows, middle of the row, next to each other**. Tap the alert and you land on the seat map.
@@ -121,6 +123,12 @@ Keep the machine awake yourself, e.g. `caffeinate -i` on macOS.
 
 Runtime files, all git-ignored: `config.json`, `watcher.db`, `browser_profile/` (keeps the Cloudflare cookie), `shots/` (a screenshot of each alert).
 
+## Contributing
+
+Issues and pull requests are welcome, especially seat maps or cinema pages that aren't read correctly. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and how to add test data.
+
 ## Be nice
 
 This is for watching a handful of shows for yourself. Each page is checked about as often as a person hitting refresh. Don't point it at hundreds of shows, don't use it to resell tickets, and check BookMyShow's terms first.
+
+[MIT](LICENSE) licensed.

@@ -1,0 +1,25 @@
+name: Something's broken
+description: Seats not detected, wrong alerts, crashes, dashboard problems
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Cinema page link and screen
+      description: e.g. https://in.bookmyshow.com/cinemas/hyderabad/.../buytickets/PRHN/ — PCX
+  - type: textarea
+    attributes:
+      label: Log lines
+      description: From the terminal, the dashboard's Log section, or ./gcp.sh logs. Remove your ntfy topic.
+      render: text
+  - type: textarea
+    attributes:
+      label: Screenshot
+      description: For seat-detection problems, the seat map (shots/ has one for every alert and unreadable map)
+  - type: input
+    attributes:
+      label: Where it runs
+      description: e.g. Ubuntu 24.04 laptop, macOS, the GCP VM
