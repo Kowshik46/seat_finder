@@ -560,7 +560,7 @@ async function lookup(body, box) {
   for (;;) {
     const secs = Math.round((Date.now() - t0) / 1000);
     box.replaceChildren(h("div", {class: "working"}, h("span", {class: "spin"}),
-      secs < 3 ? "Asking the watcher" : `Opening BookMyShow in the watcher's browser · ${secs}s`));
+      secs < 3 ? "Asking the watcher" : `Opening BookMyShow in the watcher's browser · ${secs}s (usually under a minute)`));
     await sleep(1500);
     const j = await (await fetch("lookup?id=" + id)).json();
     if (j.status === "done") return j.result;

@@ -341,21 +341,27 @@ def _words(s):
     return re.findall(r"[a-z0-9]+", s.lower())
 
 
-async def lookup_movie(tab, job):
-    """Find which movies match the typed name at every tracked cinema on the chosen dates."""
+async def lookup_movie(new_tab, job):
+    """Find which movies match the typed name at every tracked cinema on the chosen dates (pages load in parallel)."""
     q = _words(job["query"])
     cinemas = [c for c in CFG.get("cinemas", []) if c.get("enabled") is not False]
+
+    async def load(c, d):
+        tab = await new_tab()
+        try:
+            return c, d, await load_state(tab, c["url"] + d)
+        finally:
+            await tab.close()
+
     found, failed = {}, []
-    for c in cinemas:
-        for d in job["dates"]:
-            st = await load_state(tab, c["url"] + d)
-            if st in (None, "BLOCKED"):
-                failed.append(c["name"])
-                continue
-            for name, n in page_summary(st, d)["movies"].items():
-                ev = found.setdefault(name, {"name": name, "match": all(w in _words(name) for w in q), "at": {}, "on_screens": 0})
-                ev["at"][c["name"]] = ev["at"].get(c["name"], 0) + n
-                ev["on_screens"] += len(find_shows(st, [name], c.get("screens"), d))
+    for c, d, st in await asyncio.gather(*(load(c, d) for c in cinemas for d in job["dates"])):
+        if st in (None, "BLOCKED"):
+            failed.append(c["name"])
+            continue
+        for name, n in page_summary(st, d)["movies"].items():
+            ev = found.setdefault(name, {"name": name, "match": all(w in _words(name) for w in q), "at": {}, "on_screens": 0})
+            ev["at"][c["name"]] = ev["at"].get(c["name"], 0) + n
+            ev["on_screens"] += len(find_shows(st, [name], c.get("screens"), d))
     events = sorted(found.values(), key=lambda e: (not e["match"], -sum(e["at"].values())))
     return {"query": job["query"], "dates": job["dates"], "events": events, "failed": sorted(set(failed))}
 
@@ -369,13 +375,18 @@ async def jobs_loop(new_tab):
             continue
         jid, kind, inp = row
         DB.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (jid,))
-        tab = await new_tab()
+        tab = await new_tab() if kind == "cinema" else None
         try:
-            res, status = await (lookup_cinema if kind == "cinema" else lookup_movie)(tab, json.loads(inp)), "done"
+            if kind == "cinema":
+                res = await lookup_cinema(tab, json.loads(inp))
+            else:
+                res = await lookup_movie(new_tab, json.loads(inp))
+            status = "done"
         except Exception as e:
             res, status = {"error": str(e)}, "failed"
         finally:
-            await tab.close()
+            if tab:
+                await tab.close()
         log(f"lookup {kind}: {status}")
         DB.execute("UPDATE jobs SET status = ?, result = ? WHERE id = ?", (status, json.dumps(res), jid))
 
