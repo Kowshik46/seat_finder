@@ -1,0 +1,225 @@
+{
+ "venue": {
+  "VenueName": "AAA Cinemas: Ameerpet",
+  "VenueAdd": "Asian Allu Arjun Cinemas, Satyam Theatre Road, X Road Kumar Basti, Ameerpet, Hyderabad, Telangana 500082, India",
+  "VenueCode": "ACAS"
+ },
+ "events": [
+  {
+   "EventName": "AOT - Aakasamlo Oka Tara - Telugu",
+   "EventCode": "ET00482388",
+   "ShowTimes": [
+    {
+     "SessionId": "41103",
+     "ShowTime": "10:00 AM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41094",
+     "ShowTime": "01:15 PM",
+     "Attributes": "LED SCREEN DOLBY ATMOS",
+     "ScreenName": "SCREEN 2",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41096",
+     "ShowTime": "07:15 PM",
+     "Attributes": "LED SCREEN DOLBY ATMOS",
+     "ScreenName": "SCREEN 2",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41107",
+     "ShowTime": "10:15 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Chandramukhi (Telugu) - Telugu",
+   "EventCode": "ET00301006",
+   "ShowTimes": [
+    {
+     "SessionId": "41136",
+     "ShowTime": "10:00 AM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 5",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Idupu Kayitham - Telugu",
+   "EventCode": "ET00526528",
+   "ShowTimes": [
+    {
+     "SessionId": "41089",
+     "ShowTime": "10:00 AM",
+     "Attributes": "LASER DOLBY ATMOS",
+     "ScreenName": "SCREEN 1",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41090",
+     "ShowTime": "01:05 PM",
+     "Attributes": "LASER DOLBY ATMOS",
+     "ScreenName": "SCREEN 1",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41091",
+     "ShowTime": "04:15 PM",
+     "Attributes": "LASER DOLBY ATMOS",
+     "ScreenName": "SCREEN 1",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41173",
+     "ShowTime": "04:35 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 5",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41101",
+     "ShowTime": "07:40 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 3",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41174",
+     "ShowTime": "07:40 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 5",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41093",
+     "ShowTime": "10:35 PM",
+     "Attributes": "LASER DOLBY ATMOS",
+     "ScreenName": "SCREEN 1",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Vrushakarma - Telugu",
+   "EventCode": "ET00472260",
+   "ShowTimes": [
+    {
+     "SessionId": "41098",
+     "ShowTime": "10:05 AM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 3",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41109",
+     "ShowTime": "01:10 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 5",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41100",
+     "ShowTime": "04:30 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 3",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41092",
+     "ShowTime": "07:20 PM",
+     "Attributes": "LASER DOLBY ATMOS",
+     "ScreenName": "SCREEN 1",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41111",
+     "ShowTime": "10:45 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 5",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Train (Telugu) - Telugu",
+   "EventCode": "ET00526574",
+   "ShowTimes": [
+    {
+     "SessionId": "41108",
+     "ShowTime": "10:25 AM",
+     "Attributes": "LED SCREEN DOLBY ATMOS",
+     "ScreenName": "SCREEN 2",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41102",
+     "ShowTime": "10:45 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 3",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Eetha - Hindi",
+   "EventCode": "ET00502500",
+   "ShowTimes": [
+    {
+     "SessionId": "41116",
+     "ShowTime": "01:05 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Train - Tamil",
+   "EventCode": "ET00522201",
+   "ShowTimes": [
+    {
+     "SessionId": "41131",
+     "ShowTime": "04:20 PM",
+     "Attributes": "LED SCREEN DOLBY ATMOS",
+     "ScreenName": "SCREEN 2",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  },
+  {
+   "EventName": "Alias Rukmini - Telugu",
+   "EventCode": "ET00521603",
+   "ShowTimes": [
+    {
+     "SessionId": "41117",
+     "ShowTime": "04:30 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41106",
+     "ShowTime": "07:15 PM",
+     "Attributes": "LASER DOLBY DIGITAL 7.1",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261213"
+    },
+    {
+     "SessionId": "41097",
+     "ShowTime": "10:20 PM",
+     "Attributes": "LED SCREEN DOLBY ATMOS",
+     "ScreenName": "SCREEN 2",
+     "ShowDateCode": "20261213"
+    }
+   ]
+  }
+ ]
+}

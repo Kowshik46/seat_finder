@@ -1,0 +1,13 @@
+# your settings (ntfy topic, cinemas) and everything the watcher produces
+config.json
+config-*.json
+*.db
+*.db-journal
+watcher.log
+vm_stop_at
+browser_profile/
+probe_profile/
+shots/
+.venv/
+__pycache__/
+dashboard_password

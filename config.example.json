@@ -1,0 +1,83 @@
+{
+  "interval_seconds": [
+    30,
+    50
+  ],
+  "headless": false,
+  "browser_channel": "chrome",
+  "profile_dir": "./browser_profile",
+  "notify": {
+    "ntfy_topic": "pick-a-long-random-name-nobody-can-guess",
+    "callmebot_whatsapp": {
+      "phone": "",
+      "apikey": ""
+    },
+    "email": {
+      "user": "",
+      "app_password": "",
+      "to": ""
+    }
+  },
+  "cinemas": [
+    {
+      "name": "AMB Gachibowli",
+      "url": "https://in.bookmyshow.com/cinemas/hyderabad/amb-cinemas-gachibowli/buytickets/AMBH/",
+      "screens": [
+        "HDR BY BARCO"
+      ]
+    },
+    {
+      "name": "Allu Kokapet",
+      "url": "https://in.bookmyshow.com/cinemas/hyderabad/allu-cinemas-kokapet/buytickets/ALUC/",
+      "screens": [
+        "Screen 1",
+        "Dolby Cinema"
+      ]
+    },
+    {
+      "name": "Prasads",
+      "url": "https://in.bookmyshow.com/cinemas/hyderabad/prasads-multiplex-hyderabad/buytickets/PRHN/",
+      "screens": [
+        "PCX",
+        "Barco"
+      ]
+    },
+    {
+      "name": "AAA Ameerpet",
+      "url": "https://in.bookmyshow.com/cinemas/hyderabad/aaa-cinemas-ameerpet/buytickets/ACAS/",
+      "screens": [
+        "LED SCREEN"
+      ]
+    }
+  ],
+  "movies": [
+    {
+      "name": "Dune 3",
+      "keywords": [
+        "Dune: Part Three",
+        "Dune Part Three",
+        "Dune 3"
+      ],
+      "dates": [
+        "20261216"
+      ]
+    },
+    {
+      "name": "Doomsday",
+      "keywords": [
+        "Avengers: Doomsday",
+        "Avengers Doomsday"
+      ],
+      "dates": [
+        "20261217"
+      ]
+    }
+  ],
+  "seat_defaults": {
+    "back_fraction": 0.6,
+    "middle_fraction": 0.5,
+    "together": 2
+  },
+  "seat_watch": [],
+  "parallel_seat_checks": 4
+}

@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""
+Watch BookMyShow cinema pages for target movies on chosen screens/dates, check each
+matching show's seat map, and alert only when good seats (back rows, middle, together) free up.
+
+Usage:  python watcher.py config.json
+"""
+import asyncio
+import json
+import random
+import re
+import smtplib
+import sqlite3
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from email.message import EmailMessage
+from pathlib import Path
+
+from playwright.async_api import async_playwright
+import os
+# VS Code (snap) terminals leak GTK/GSettings paths that crash Chrome; restore the normal desktop env.
+for _k in [k for k in os.environ if k.startswith(("SNAP", "GTK_", "GDK_", "GIO_", "GSETTINGS_")) or k == "LOCPATH"]:
+    del os.environ[_k]
+for _k in ("XDG_DATA_DIRS", "XDG_CONFIG_DIRS"):
+    if _k + "_VSCODE_SNAP_ORIG" in os.environ:
+        os.environ[_k] = os.environ.pop(_k + "_VSCODE_SNAP_ORIG")
+
+CFG_PATH = Path(sys.argv[1] if len(sys.argv) > 1 else "config.json")  # re-read every round; the dashboard edits it
+CFG = json.loads(CFG_PATH.read_text())
+NOTIFY = CFG.get("notify", {})
+SHOTS = Path("shots")
+SHOTS.mkdir(exist_ok=True)
+BLOCK_MARKERS = ("just a moment", "access denied", "verify you are human", "attention required")
+
+
+DB = sqlite3.connect(CFG.get("db", "watcher.db"), isolation_level=None)  # autocommit
+DB.executescript("""
+CREATE TABLE IF NOT EXISTS logs  (ts TEXT, msg TEXT);
+CREATE TABLE IF NOT EXISTS seats (ts TEXT, name TEXT, url TEXT, status TEXT, free INT, good INT);
+CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY CHECK (id = 1), pid INT, started TEXT, last_round TEXT, rounds INT, status TEXT);
+-- lookups asked for by the dashboard ("is this the cinema/movie you meant?"), answered by the watcher's browser
+CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, ts TEXT, kind TEXT, input TEXT, status TEXT, result TEXT);
+""")
+
+
+def heartbeat(status=None, round_done=False):
+    """Single-row service status: started/running/stopped + last completed round."""
+    now = datetime.now().isoformat(" ", "seconds")
+    if status == "running":
+        DB.execute("INSERT OR REPLACE INTO heartbeat VALUES (1, ?, ?, NULL, 0, 'running')", (os.getpid(), now))
+    elif round_done:
+        DB.execute("UPDATE heartbeat SET last_round = ?, rounds = rounds + 1 WHERE id = 1", (now,))
+    elif status:
+        DB.execute("UPDATE heartbeat SET status = ? WHERE id = 1 AND pid = ?", (status, os.getpid()))
+
+
+def log(msg):
+    now = datetime.now()
+    print(f"[{now:%H:%M:%S}] {msg}", flush=True)
+    DB.execute("INSERT INTO logs VALUES (?, ?)", (now.isoformat(" ", "seconds"), str(msg)))
+
+
+def record(sw, status, free=None, good=None):
+    """One row per seat check, for the dashboard."""
+    DB.execute("INSERT INTO seats VALUES (?, ?, ?, ?, ?, ?)",
+               (datetime.now().isoformat(" ", "seconds"), sw["name"], sw["url"], status, free, good))
+
+
+# ---------------- notifiers ----------------
+def _http(url, data=None, headers=None):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return r.status
+
+
+def notify(title, body, click_url=None):
+    print("\a", end="", flush=True)  # terminal bell
+    log(f"ALERT: {title} | {body}")
+
+    topic = NOTIFY.get("ntfy_topic")
+    if topic:
+        try:
+            h = {"Title": title.encode("utf-8"), "Priority": "urgent", "Tags": "rotating_light"}
+            if click_url:
+                h["Click"] = click_url
+                h["Actions"] = f"view, Book now, {click_url}, clear=true"
+            _http(f"https://ntfy.sh/{topic}", body.encode("utf-8"), h)
+        except Exception as e:
+            log(f"ntfy failed: {e}")
+
+    wa = NOTIFY.get("callmebot_whatsapp")
+    if wa and wa.get("phone") and wa.get("apikey"):
+        try:
+            text = f"{title}\n{body}\n{click_url or ''}"
+            q = urllib.parse.urlencode({"phone": wa["phone"], "text": text, "apikey": wa["apikey"]})
+            _http(f"https://api.callmebot.com/whatsapp.php?{q}")
+        except Exception as e:
+            log(f"whatsapp failed: {e}")
+
+    em = NOTIFY.get("email")
+    if em and em.get("user") and em.get("app_password"):
+        try:
+            m = EmailMessage()
+            m["Subject"], m["From"], m["To"] = title, em["user"], em.get("to", em["user"])
+            m.set_content(f"{body}\n\n{click_url or ''}")
+            with smtplib.SMTP_SSL(em.get("smtp", "smtp.gmail.com"), 465, timeout=20) as s:
+                s.login(em["user"], em["app_password"])
+                s.send_message(m)
+        except Exception as e:
+            log(f"email failed: {e}")
+
+
+# ---------------- page check ----------------
+# BMS cinema pages embed every show (EventName, EventCode, ShowTimes[SessionId, Attributes, ScreenName]) in this.
+STATE_JS = "() => JSON.stringify(window.__INITIAL_STATE__ || null)"
+
+
+def _walk(o):
+    if isinstance(o, dict):
+        yield o
+        o = o.values()
+    if isinstance(o, (list, type({}.values()))):
+        for v in o:
+            yield from _walk(v)
+
+
+def find_shows(state, keywords, screens, date):
+    """Shows on `date` whose EventName matches a keyword and whose screen label/name matches `screens` (any if empty)."""
+    out = {}
+    for ev in _walk(state):
+        if "EventCode" not in ev or not isinstance(ev.get("ShowTimes"), list):
+            continue
+        if not any(k.lower() in ev.get("EventName", "").lower() for k in keywords):
+            continue
+        for st in ev["ShowTimes"]:
+            label = f"{st.get('Attributes', '')} {st.get('ScreenName', '')}"
+            if st.get("ShowDateCode", date) != date or screens and not any(x.lower() in label.lower() for x in screens):
+                continue
+            out[st["SessionId"]] = {"code": ev["EventCode"], "sid": st["SessionId"], "time": st.get("ShowTime", ""),
+                                    "label": st.get("Attributes") or st.get("ScreenName", ""), "date": date}
+    return list(out.values())
+
+
+def seat_url(cinema_url, show):
+    """.../cinemas/<city>/<slug>/buytickets/<VENUE>/<date>  ->  .../movies/<city>/seat-layout/<ET>/<VENUE>/<sid>/<date>"""
+    p = cinema_url.rstrip("/").split("/")
+    city, venue = p[p.index("cinemas") + 1], p[-2]
+    return f"https://in.bookmyshow.com/movies/{city}/seat-layout/{show['code']}/{venue}/{show['sid']}/{show['date']}"
+
+
+async def load_state(page, url):
+    """Load a cinema page; return its show data, "BLOCKED", or None on error."""
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(2000)
+        for _ in range(10):  # Cloudflare's "Verifying..." check usually passes by itself within a few seconds
+            title = (await page.title()) or ""
+            if not any(m in title.lower() for m in BLOCK_MARKERS):
+                break
+            await page.wait_for_timeout(2000)
+        if any(m in title.lower() for m in BLOCK_MARKERS):
+            log(f"{url}: BLOCKED ({title})")
+            return "BLOCKED"
+        raw = await page.evaluate(STATE_JS)
+        return json.loads(raw) if raw else None
+    except Exception as e:
+        log(f"{url}: load error {type(e).__name__}: {e}")
+        return None
+
+
+# ---------------- seat check ----------------
+# BMS draws the seat map on a <canvas>; read its pixels. Screen is at the bottom, so top rows = back.
+CANVAS_JS = """() => {
+  const cs = [...document.querySelectorAll('canvas')].filter(c => c.width > 300);
+  if (!cs.length) return null;
+  const w = Math.max(...cs.map(c => c.width)), h = Math.max(...cs.map(c => c.height));
+  const o = document.createElement('canvas'); o.width = w; o.height = h;
+  const g = o.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  cs.forEach(c => g.drawImage(c, 0, 0));
+  const d = g.getImageData(0, 0, w, h).data;
+  let s = ''; for (let i = 0; i < d.length; i += 32768) s += String.fromCharCode.apply(null, d.subarray(i, i + 32768));
+  return [w, h, btoa(s)];
+}"""
+
+
+def _cls(r, g, b):
+    """0 = nothing, 1 = sold seat, 2 = available (green) or bestseller (yellow) seat."""
+    if g > r + 40 and g > b + 30 or r > 200 and g > 140 and b < 120:
+        return 2
+    if 215 <= r <= 240 and abs(r - g) < 6 and abs(g - b) < 6:
+        return 1
+    return 0
+
+
+def _runs(counts, min_count):
+    """[start, end) spans where counts >= min_count."""
+    out, start = [], None
+    for i, c in enumerate(counts + [0]):
+        if c >= min_count and start is None:
+            start = i
+        elif c < min_count and start is not None:
+            out.append((start, i))
+            start = None
+    return out
+
+
+def find_seats(rgb, w, h):
+    """rgb: bytes, 3 or 4 bytes/pixel. Returns rows (back to front) of [(x_center, available)]."""
+    step = len(rgb) // (w * h)
+    cls = [_cls(rgb[i], rgb[i + 1], rgb[i + 2]) for i in range(0, w * h * step, step)]
+    rows_y = _runs([sum(1 for v in cls[y * w:(y + 1) * w] if v) for y in range(h)], 3)
+    if not rows_y:
+        return []
+    med_h = sorted(b - a for a, b in rows_y)[len(rows_y) // 2]
+    rows = []
+    for a, b in (r for r in rows_y if r[1] - r[0] >= med_h * 0.6):  # drops thin divider lines
+        cols = [[cls[y * w + x] for y in range(a, b)] for x in range(w)]
+        spans = _runs([sum(1 for v in c if v) for c in cols], 2)
+        seats = [((x0 + x1) / 2, any(2 in cols[x] for x in range(x0, x1)), x1 - x0) for x0, x1 in spans]
+        if seats:
+            med_w = sorted(s[2] for s in seats)[len(seats) // 2]
+            rows.append([(x, av) for x, av, sw in seats if sw >= med_w * 0.5])
+    return rows
+
+
+def good_blocks(rows, back_fraction=0.6, middle_fraction=0.5, together=2):
+    """Blocks of `together` adjacent free seats in the back `back_fraction` rows and middle `middle_fraction` width.
+    Returns [(row_from_back, n_free_in_block)] (1 = last row)."""
+    xs = [x for r in rows for x, _ in r]
+    if not xs:
+        return []
+    lo, hi = min(xs), max(xs)
+    m0, m1 = lo + (hi - lo) * (1 - middle_fraction) / 2, hi - (hi - lo) * (1 - middle_fraction) / 2
+    pitch = sorted(b[0] - a[0] for r in rows for a, b in zip(r, r[1:]))[0] if any(len(r) > 1 for r in rows) else 1
+    out = []
+    for i, r in enumerate(rows[: max(1, round(len(rows) * back_fraction))]):
+        run, prev = 0, None
+        for x, av in r:
+            ok = av and m0 <= x <= m1
+            run = run + 1 if ok and prev is not None and x - prev <= pitch * 1.5 else (1 if ok else 0)
+            prev = x if ok else None
+            if run == together:
+                out.append((i + 1, together))
+    return out
+
+
+async def check_seats(page, sw, state, first):
+    url = sw["url"]
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        try:
+            await page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+        data = None
+        for _ in range(15):  # wait up to ~15s for the seat canvas, or a sold-out message
+            try:
+                data = await page.evaluate(CANVAS_JS)
+                if data:
+                    await page.wait_for_timeout(1000)  # let it finish drawing
+                    data = await page.evaluate(CANVAS_JS) or data
+                    break
+                if "sold out" in (await page.inner_text("body")).lower():
+                    log(f"{sw['name']}: sold out")
+                    record(sw, "sold out", 0, 0)
+                    return
+            except Exception as e:
+                if "context was destroyed" not in str(e) and "navigat" not in str(e):
+                    raise
+                data = None  # page redirected mid-read (BMS does this); just look again
+            await page.wait_for_timeout(1000)
+    except Exception as e:
+        log(f"{sw['name']}: seat load error {type(e).__name__}: {e}")
+        record(sw, "error")
+        return
+    if not data:
+        log(f"{sw['name']}: no seat map (blocked, or show not open)")
+        record(sw, "no seat map")
+        return
+    import base64
+    w, h, b64 = data
+    rows = find_seats(base64.b64decode(b64), w, h)
+    blocks = good_blocks(rows, sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), sw.get("together", 2))
+    free = sum(av for r in rows for _, av in r)
+    log(f"{sw['name']}: {len(rows)} rows, {free} free seats, {len(blocks)} good block(s)")
+    record(sw, "GOOD SEATS" if blocks else "open", free, len(blocks))
+    if blocks and len(blocks) > state.get("blocks", 0):
+        where = ", ".join(f"row {r} from back" for r, _ in blocks[:5])
+        await page.screenshot(path=str(SHOTS / f"seats_{int(time.time())}.png"))
+        notify(f"Good seats: {sw['name']}", f"{len(blocks)} block(s) of {sw.get('together', 2)} together: {where}", url)
+    state["blocks"] = len(blocks)
+
+
+# ---------------- lookups for the dashboard ----------------
+def page_summary(state, date=None):
+    """Venue name/address plus every screen and movie on a cinema page (shows on `date` only, if given)."""
+    venue = next((d for d in _walk(state) if d.get("VenueName")), {})
+    screens, movies = {}, {}
+    for ev in _walk(state):
+        if "EventCode" not in ev or not isinstance(ev.get("ShowTimes"), list):
+            continue
+        for st in ev["ShowTimes"]:
+            if date and st.get("ShowDateCode", date) != date:
+                continue
+            label = st.get("Attributes") or st.get("ScreenName", "")
+            sc = screens.setdefault(label, {"label": label, "screen": st.get("ScreenName", ""), "shows": 0, "movies": []})
+            sc["shows"] += 1
+            name = ev.get("EventName", "")
+            sc["movies"] += [name] * (name not in sc["movies"])
+            movies[name] = movies.get(name, 0) + 1
+    return {"venue": venue.get("VenueName", ""), "address": venue.get("VenueAdd", ""),
+            "screens": sorted(screens.values(), key=lambda x: -x["shows"]), "movies": movies}
+
+
+async def lookup_cinema(tab, job):
+    """Open the pasted cinema page for each tracked date (then without a date) and report what's there."""
+    for d in job["dates"] + [""]:
+        st = await load_state(tab, job["url"] + d)
+        if st == "BLOCKED":
+            raise RuntimeError("Cloudflare's bot check didn't clear, try again in a minute")
+        if st is None:
+            raise RuntimeError("couldn't read that page, check the link")
+        out = page_summary(st, d or None)
+        if out["screens"] or not d and out["venue"]:
+            return {**out, "url": job["url"], "date": d or next((x["ShowDateCode"] for x in _walk(st) if x.get("ShowDateCode")), "")}
+    raise RuntimeError("no cinema found at that link")
+
+
+def _words(s):
+    return re.findall(r"[a-z0-9]+", s.lower())
+
+
+async def lookup_movie(tab, job):
+    """Find which movies match the typed name at every tracked cinema on the chosen dates."""
+    q = _words(job["query"])
+    cinemas = [c for c in CFG.get("cinemas", []) if c.get("enabled") is not False]
+    found, failed = {}, []
+    for c in cinemas:
+        for d in job["dates"]:
+            st = await load_state(tab, c["url"] + d)
+            if st in (None, "BLOCKED"):
+                failed.append(c["name"])
+                continue
+            for name, n in page_summary(st, d)["movies"].items():
+                ev = found.setdefault(name, {"name": name, "match": all(w in _words(name) for w in q), "at": {}, "on_screens": 0})
+                ev["at"][c["name"]] = ev["at"].get(c["name"], 0) + n
+                ev["on_screens"] += len(find_shows(st, [name], c.get("screens"), d))
+    events = sorted(found.values(), key=lambda e: (not e["match"], -sum(e["at"].values())))
+    return {"query": job["query"], "dates": job["dates"], "events": events, "failed": sorted(set(failed))}
+
+
+async def jobs_loop(new_tab):
+    """Answer lookups from the dashboard, one at a time, in a tab of their own."""
+    while True:
+        await asyncio.sleep(2)
+        row = DB.execute("SELECT id, kind, input FROM jobs WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
+        if not row:
+            continue
+        jid, kind, inp = row
+        DB.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (jid,))
+        tab = await new_tab()
+        try:
+            res, status = await (lookup_cinema if kind == "cinema" else lookup_movie)(tab, json.loads(inp)), "done"
+        except Exception as e:
+            res, status = {"error": str(e)}, "failed"
+        finally:
+            await tab.close()
+        log(f"lookup {kind}: {status}")
+        DB.execute("UPDATE jobs SET status = ?, result = ? WHERE id = ?", (status, json.dumps(res), jid))
+
+
+def expand(cfg):
+    """Turn cinemas x movies x dates into flat targets. Plain "targets" still work."""
+    out = list(cfg.get("targets", []))
+    for c in cfg.get("cinemas", []):
+        for m in cfg.get("movies", []):
+            if c.get("enabled") is False or m.get("enabled") is False:
+                continue
+            if m.get("cinemas") is not None and c["name"] not in m["cinemas"]:  # movie limited to some cinemas
+                continue
+            for d in m["dates"]:
+                out.append({
+                    "name": f"{m['name']} - {c['name']} - {d[6:]}/{d[4:6]}",
+                    "url": c["url"] + d,
+                    "keywords": m["keywords"],
+                    "screens": c.get("screens"),
+                    "date": d, "movie": m["name"], "cinema": c["name"],
+                })
+    return out
+
+
+async def main():
+    global CFG, NOTIFY
+    parallel = CFG.get("parallel_seat_checks", 4)
+    async with async_playwright() as p:
+        ctx = await p.chromium.launch_persistent_context(
+            user_data_dir=CFG.get("profile_dir", "./browser_profile"),
+            headless=CFG.get("headless", False),
+            channel=CFG.get("browser_channel") or None,  # "chrome" to use installed Chrome
+            viewport={"width": 1366, "height": 900},
+            locale="en-IN",
+            args=["--disable-blink-features=AutomationControlled"],
+        )
+        await ctx.add_init_script("Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")
+        tabs = {}  # one tab per cinema page, plus a pool for seat maps
+
+        async def tab(key):
+            if key not in tabs or tabs[key].is_closed():
+                tabs[key] = await ctx.new_page()
+            return tabs[key]
+
+        async def load(url):
+            await asyncio.sleep(random.uniform(0, 3))  # stagger so requests don't land in the same instant
+            return await load_state(await tab(url), url)
+
+        seat_states, blocked, known, loaded = {}, {}, set(), set()  # blocked: url -> rounds in a row; loaded: read OK once
+        sem = asyncio.Semaphore(parallel)
+
+        async def seats(i, sw):
+            async with sem:
+                await check_seats(await tab(f"seat{i % parallel}"), sw, seat_states.setdefault(sw["url"], {}), False)
+
+        jobs = asyncio.create_task(jobs_loop(ctx.new_page))  # noqa: F841 (kept alive for the whole run)
+        log("Show watcher started")
+        heartbeat("running")
+        cfg_mtime = None
+        while True:
+            if CFG_PATH.stat().st_mtime != cfg_mtime:  # config changed (e.g. from the dashboard): pick it up
+                if cfg_mtime is not None:
+                    try:
+                        CFG = json.loads(CFG_PATH.read_text())
+                        NOTIFY = CFG.get("notify", {})
+                    except ValueError as e:
+                        log(f"config.json unreadable, keeping old settings: {e}")
+                cfg_mtime = CFG_PATH.stat().st_mtime
+                targets = expand(CFG)
+                urls = list(dict.fromkeys(t["url"] for t in targets))
+                lo, hi = CFG.get("interval_seconds", [30, 50])
+                for k in [k for k in tabs if k.startswith("http") and k not in urls]:
+                    await tabs.pop(k).close()  # cinema/date no longer tracked
+                log(f"tracking {len(targets)} movie/cinema/date combos on {len(urls)} pages")
+            if not loaded and urls:  # first round: clear Cloudflare's check in one tab before the rest load at once
+                await load_state(await tab(urls[0]), urls[0])
+            states = dict(zip(urls, await asyncio.gather(*(load(u) for u in urls))))
+            watch = {sw["url"]: sw for sw in CFG.get("seat_watch", [])}
+            for u, st in states.items():  # rounds in a row each page was blocked
+                blocked[u] = blocked.get(u, 0) + 1 if st == "BLOCKED" else 0
+                if blocked[u] == 3:  # not a passing check any more: tell the human
+                    cinema = next(t["cinema"] for t in targets if t["url"] == u)
+                    notify(f"Watcher blocked: {cinema}", "Cloudflare's bot check hasn't cleared for 3 rounds. Still retrying.", u)
+            for t in targets:
+                st = states[t["url"]]
+                if st == "BLOCKED":
+                    continue
+                shows = find_shows(st, t["keywords"], t.get("screens"), t["date"]) if st else []
+                if not shows:
+                    log(f"{t['name']}: no matching shows yet")
+                for sh in shows:
+                    u = seat_url(t["url"], sh)
+                    watch[u] = {"name": f"{t['movie']} - {t['cinema']} - {sh['date'][6:]}/{sh['date'][4:6]} {sh['time']} {sh['label']}", "url": u}
+                    if u not in known:
+                        known.add(u)
+                        if t["url"] in loaded:  # page seen before, so this show was really just added
+                            notify(f"New show: {watch[u]['name']}", "Just added on BookMyShow. Checking seats now.", u)
+                        else:
+                            log(f"show found at startup: {watch[u]['name']}")
+            loaded |= {u for u, st in states.items() if st and st != "BLOCKED"}
+            defaults = CFG.get("seat_defaults", {})
+            await asyncio.gather(*(seats(i, {**defaults, **sw}) for i, sw in enumerate(watch.values())))
+            heartbeat(round_done=True)
+            await asyncio.sleep(random.uniform(lo, hi))
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log("stopped")
+    finally:
+        heartbeat("stopped")

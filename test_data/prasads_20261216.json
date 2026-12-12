@@ -1,0 +1,75 @@
+{
+ "venue": {
+  "VenueName": "Prasads Multiplex: Hyderabad",
+  "VenueAdd": "Khairtabad, IMAX Road, NTR Marg, Near NTR Gardens, Hyderabad, Telangana 500063, India",
+  "VenueCode": "PRHN"
+ },
+ "events": [
+  {
+   "EventName": "Dune - English",
+   "EventCode": "ET00122526",
+   "ShowTimes": [
+    {
+     "SessionId": "260049",
+     "ShowTime": "11:10 AM",
+     "Attributes": "PCX Screen",
+     "ScreenName": "SCREEN 6",
+     "ShowDateCode": "20261216"
+    }
+   ]
+  },
+  {
+   "EventName": "Dune: Part Two - English",
+   "EventCode": "ET00331567",
+   "ShowTimes": [
+    {
+     "SessionId": "260050",
+     "ShowTime": "02:30 PM",
+     "Attributes": "PCX Screen",
+     "ScreenName": "SCREEN 6",
+     "ShowDateCode": "20261216"
+    }
+   ]
+  },
+  {
+   "EventName": "Dune: Part Three - English",
+   "EventCode": "ET00491771",
+   "ShowTimes": [
+    {
+     "SessionId": "259279",
+     "ShowTime": "05:45 PM",
+     "Attributes": "PCX Screen",
+     "ScreenName": "SCREEN 6",
+     "ShowDateCode": "20261216"
+    },
+    {
+     "SessionId": "259280",
+     "ShowTime": "08:50 PM",
+     "Attributes": "PCX Screen",
+     "ScreenName": "SCREEN 6",
+     "ShowDateCode": "20261216"
+    }
+   ]
+  },
+  {
+   "EventName": "Dune: Part Three (HDR By Barco) - English",
+   "EventCode": "ET00526390",
+   "ShowTimes": [
+    {
+     "SessionId": "259228",
+     "ShowTime": "06:00 PM",
+     "Attributes": "PCX HDR by BARCO",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261216"
+    },
+    {
+     "SessionId": "259229",
+     "ShowTime": "08:55 PM",
+     "Attributes": "PCX HDR by BARCO",
+     "ScreenName": "SCREEN 4",
+     "ShowDateCode": "20261216"
+    }
+   ]
+  }
+ ]
+}

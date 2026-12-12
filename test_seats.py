@@ -1,0 +1,44 @@
+"""Self-check against real captured BookMyShow data in test_data/. Run: .venv/bin/python test_seats.py"""
+import gzip
+import json
+import sys
+
+sys.argv = ["x", "config.example.json"]
+import watcher as w
+
+# seat map: Prasads HDR by Barco, 17 Dec 6PM. Rows A..N, only M25-28 and N1-5, N18-24 free
+wd, ht = map(int, open("test_data/seat_canvas.size").read().split())
+rows = w.find_seats(gzip.open("test_data/seat_canvas.rgba.gz").read(), wd, ht)
+assert [len(r) for r in rows] == [30] + [28] * 12 + [24], [len(r) for r in rows]
+assert [sum(a for _, a in r) for r in rows] == [0] * 12 + [4, 12]
+assert w.good_blocks(rows) == []                                     # nothing good in back 60% / middle
+assert len(w.good_blocks(rows, back_fraction=1, middle_fraction=1)) > 0
+
+# cinema page data (the shows part of window.__INITIAL_STATE__): Prasads 16 Dec
+state = json.load(open("test_data/prasads_20261216.json"))
+dune = w.find_shows(state, ["Dune: Part Three"], ["PCX", "Barco"], "20261216")
+assert [(s["time"], s["label"]) for s in dune] == [
+    ("05:45 PM", "PCX Screen"), ("08:50 PM", "PCX Screen"), ("06:00 PM", "PCX HDR by BARCO"), ("08:55 PM", "PCX HDR by BARCO")]
+assert w.find_shows(state, ["Dune: Part Three"], ["HDR"], "20261216")[0]["sid"] == "259228"
+assert w.find_shows(state, ["Dune: Part Three"], ["PCX"], "20261217") == []   # wrong date
+url = "https://in.bookmyshow.com/cinemas/hyderabad/prasads-multiplex-hyderabad/buytickets/PRHN/20261216"
+assert w.seat_url(url, dune[2]) == "https://in.bookmyshow.com/movies/hyderabad/seat-layout/ET00526390/PRHN/259228/20261216"
+# what the dashboard's "Add cinema" lookup shows
+summary = w.page_summary(state, "20261216")
+assert summary["venue"] == "Prasads Multiplex: Hyderabad"
+assert [(s["label"], s["screen"], s["shows"]) for s in summary["screens"]] == [("PCX Screen", "SCREEN 6", 4), ("PCX HDR by BARCO", "SCREEN 4", 2)]
+
+# AAA 13 Dec: LED screen is "LED SCREEN DOLBY ATMOS" / SCREEN 2
+aaa = json.load(open("test_data/aaa_20261213.json"))
+led = w.find_shows(aaa, ["Train", "Alias Rukmini", "AOT", "Idupu", "Vrushakarma"], ["LED SCREEN"], "20261213")
+assert led and all(s["label"] == "LED SCREEN DOLBY ATMOS" for s in led), led
+
+# switched-off cinemas/movies are skipped
+cfg = {"cinemas": [{"name": "A", "url": "u/"}, {"name": "B", "url": "v/", "enabled": False}],
+       "movies": [{"name": "M", "keywords": ["m"], "dates": ["20261216"]}, {"name": "N", "keywords": ["n"], "dates": ["1"], "enabled": False}]}
+assert [t["name"] for t in w.expand(cfg)] == ["M - A - 16/12"]
+# a movie can be limited to some cinemas (no "cinemas" key = all of them)
+cfg = {"cinemas": [{"name": "A", "url": "u/"}, {"name": "B", "url": "v/"}],
+       "movies": [{"name": "M", "keywords": ["m"], "dates": ["20261216"], "cinemas": ["B"]}, {"name": "N", "keywords": ["n"], "dates": ["20261217"]}]}
+assert [t["name"] for t in w.expand(cfg)] == ["N - A - 17/12", "M - B - 16/12", "N - B - 17/12"]
+print("ok")
