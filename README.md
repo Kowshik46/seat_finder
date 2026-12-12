@@ -77,7 +77,7 @@ Easiest: start with the example config and use **Add cinema** / **Add movie** on
 
 ## Run it in the cloud
 
-To let your laptop sleep, run it on one small Google Cloud VM in Mumbai: about $1/day. It runs both the watcher and the dashboard, and gets past Cloudflare fine.
+To let your laptop sleep, run it on one Google Cloud VM in Mumbai: about $2/day (e2-standard-2; Chrome needs 2 full CPUs). It runs both the watcher and the dashboard, and gets past Cloudflare fine.
 
 ```bash
 gcloud auth login && gcloud config set project YOUR_PROJECT

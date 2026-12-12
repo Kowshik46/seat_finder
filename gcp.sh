@@ -11,10 +11,10 @@
 #
 # The VM stops itself after HOURS (default 48) so a forgotten VM can't bill for long. `up` starts it again.
 # Needs: gcloud CLI, logged in (gcloud auth login), a project with billing (gcloud config set project ...).
-# Override with env vars: VM=show-watcher ZONE=asia-south1-a MACHINE=e2-medium HOURS=48 PORT=8051
+# Override with env vars: VM=show-watcher ZONE=asia-south1-a MACHINE=e2-standard-2 HOURS=48 PORT=8051
 set -euo pipefail
 cd "$(dirname "$0")"
-VM=${VM:-show-watcher} ZONE=${ZONE:-asia-south1-a} MACHINE=${MACHINE:-e2-medium} HOURS=${HOURS:-48} PORT=${PORT:-8051}
+VM=${VM:-show-watcher} ZONE=${ZONE:-asia-south1-a} MACHINE=${MACHINE:-e2-standard-2} HOURS=${HOURS:-48} PORT=${PORT:-8051}
 TZ_HERE=$(timedatectl show -p Timezone --value 2>/dev/null || echo Asia/Kolkata)
 
 remote() { gcloud compute ssh "$VM" --zone "$ZONE" --command "$1"; }
