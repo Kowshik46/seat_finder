@@ -19,23 +19,102 @@ Big releases on premium screens (IMAX, PCX, Dolby, HDR by Barco) sell out in min
 
 ## Run it on your computer
 
-Needs Python 3.10+ and Google Chrome.
+### 1. What you need
+
+- **Python 3.10 or newer** (`python3 --version`)
+- **Google Chrome**, the normal desktop app. The watcher drives your installed Chrome, so there's no separate browser download.
+- A computer that stays on while you're watching: plugged in, with the lid open or set not to sleep on close.
+
+`run.sh` is for Linux. On macOS or Windows, see [Without run.sh](#without-runsh) below.
+
+### 2. Get the code
 
 ```bash
-git clone <this repo> show-watcher && cd show-watcher
-cp config.example.json config.json      # then edit it, see below
-./run.sh                                # first run installs Playwright into .venv
+git clone https://github.com/Kowshik46/seat_finder.git
+cd seat_finder
 ```
 
-In a second terminal:
+### 3. Set up phone alerts
+
+1. Install the **ntfy** app ([Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy), [iPhone](https://apps.apple.com/app/ntfy/id1625396347)). It's free and needs no account.
+2. In the app, tap **+** and subscribe to a topic name that's long and random, like `seats-7f3k9q2x`. Anyone who knows the name can read your alerts, so don't use something guessable.
+3. Check it reaches your phone:
+
+   ```bash
+   curl -d "test from the watcher" ntfy.sh/seats-7f3k9q2x
+   ```
+
+### 4. Say what to watch
 
 ```bash
-python3 dashboard.py                    # http://localhost:8050
+cp config.example.json config.json
 ```
 
-A Chrome window opens: that's the watcher. Leave it alone. It has to be a real, visible Chrome, because BookMyShow is behind Cloudflare and headless browsers get blocked. If a "verify you are human" check ever sticks, solve it once in that window. `run.sh` keeps the laptop awake and restarts the watcher if it crashes.
+Open `config.json` and set:
 
-**Alerts on your phone:** install the ntfy app, subscribe to a topic with a long random name (anyone who knows the name can read it), and put the same name in `config.json` under `notify.ntfy_topic`.
+- `notify.ntfy_topic`: your topic name from step 3
+- `cinemas`: for each one, a name, the link to its BookMyShow page, and the screens you want ([how to get the link](#configjson))
+- `movies`: the name, title keywords and dates (`YYYYMMDD`)
+
+You can keep it rough. Once it's running, the dashboard can add, remove and switch off cinemas and movies for you.
+
+### 5. Start the watcher
+
+```bash
+./run.sh
+```
+
+The first run creates `.venv` and installs Playwright, which takes about a minute. Then:
+
+- **A Chrome window opens. That's the watcher, so leave it alone.** It has to be a real, visible Chrome, because BookMyShow sits behind Cloudflare and headless browsers get blocked. Minimising it is fine.
+- Every 30 to 50 seconds it loads your cinema pages, then each matching show's seat map. The terminal prints one line per show, such as `Dune 3 - Prasads - 16/12 06:00 PM PCX HDR by BARCO: sold out`.
+- It keeps the computer awake and restarts the watcher if it crashes. Press **Ctrl+C** twice to stop it.
+
+### 6. Open the dashboard
+
+In a second terminal, in the same folder:
+
+```bash
+python3 dashboard.py
+```
+
+Then open **http://localhost:8050**. It only listens on your own machine. To add a password anyway, put one in a file called `dashboard_password` next to `dashboard.py` and restart the dashboard.
+
+### 7. Check it works (optional)
+
+```bash
+.venv/bin/python test_seats.py    # prints "ok"
+```
+
+This runs the seat-map reader and show parser against real captured pages, without touching the internet.
+
+### Without run.sh
+
+On macOS or Windows, or anywhere without `systemd-inhibit`:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt        # Windows: .venv\Scripts\pip ...
+.venv/bin/python watcher.py config.json          # Windows: .venv\Scripts\python ...
+```
+
+Stop the computer from sleeping yourself, for example with `caffeinate -i` on macOS.
+
+### If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| Phone alert **"Watcher blocked"** | Cloudflare's "verify you are human" page didn't clear for 3 rounds. Click it once in the watcher's Chrome window. |
+| **"no matching shows yet"** in the log | Nothing on that date matches your keywords and screens. Check the screen words against the names on the cinema page, or use **Add cinema** on the dashboard to see the exact names. |
+| Chrome crashes at start with a GLib / GSettings error | You started it from a Snap app's terminal, such as VS Code installed as a Snap. The watcher cleans that up itself; if it still happens, run it from a normal terminal. |
+| Dashboard says **Stopped** or **Crashed** | The watcher isn't running. Start `./run.sh` again. |
+| Dashboard says **Stuck** | No round has finished in 10 minutes. Look at the terminal running the watcher. |
+
+It creates these files in the folder, all git-ignored:
+
+- `watcher.db`: every check, alert and log line
+- `browser_profile/`: the watcher's Chrome profile, which keeps the Cloudflare cookie
+- `shots/`: a screenshot of each seat map that triggered an alert
 
 ## Run it in the cloud (Google Cloud)
 
