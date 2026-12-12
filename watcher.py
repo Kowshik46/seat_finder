@@ -43,7 +43,18 @@ CREATE TABLE IF NOT EXISTS seats (ts TEXT, name TEXT, url TEXT, status TEXT, fre
 CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY CHECK (id = 1), pid INT, started TEXT, last_round TEXT, rounds INT, status TEXT);
 -- lookups asked for by the dashboard ("is this the cinema/movie you meant?"), answered by the watcher's browser
 CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, ts TEXT, kind TEXT, input TEXT, status TEXT, result TEXT);
+CREATE INDEX IF NOT EXISTS seats_url ON seats (url);  -- the dashboard looks up history per show
 """)
+
+
+def prune(keep_days):
+    """Drop seat checks and log lines older than keep_days (alerts stay). ~0.5 MB per show per day otherwise."""
+    cutoff = f"datetime('now', 'localtime', '-{int(keep_days)} days')"
+    n = DB.execute(f"DELETE FROM seats WHERE ts < {cutoff}").rowcount
+    n += DB.execute(f"DELETE FROM logs WHERE ts < {cutoff} AND msg NOT LIKE 'ALERT:%'").rowcount
+    DB.execute(f"DELETE FROM jobs WHERE ts < {cutoff}")
+    if n:
+        log(f"cleaned up {n} rows older than {keep_days} days")
 
 
 def heartbeat(status=None, round_done=False):
@@ -445,8 +456,11 @@ async def main():
         jobs = asyncio.create_task(jobs_loop(ctx.new_page))  # noqa: F841 (kept alive for the whole run)
         log("Show watcher started")
         heartbeat("running")
-        cfg_mtime = None
+        cfg_mtime, pruned = None, 0
         while True:
+            if time.time() - pruned > 3600:  # hourly
+                prune(CFG.get("keep_days", 7))
+                pruned = time.time()
             if CFG_PATH.stat().st_mtime != cfg_mtime:  # config changed (e.g. from the dashboard): pick it up
                 if cfg_mtime is not None:
                     try:

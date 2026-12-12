@@ -160,6 +160,18 @@ def start_lookup(body):
                  (datetime.now().isoformat(" ", "seconds"), body["kind"], json.dumps(job)))
 
 
+def delete_alerts(body):
+    """{"delete": [ids]} removes those alerts, {"delete": "all"} clears them. Only alert rows, never other log lines."""
+    ids = body.get("delete")
+    if ids == "all":
+        write("DELETE FROM logs WHERE msg LIKE 'ALERT:%'")
+    elif isinstance(ids, list) and all(isinstance(i, int) for i in ids):
+        for i in ids:
+            write("DELETE FROM logs WHERE rowid = ? AND msg LIKE 'ALERT:%'", (i,))
+    else:
+        raise ValueError("nothing to delete")
+
+
 def lookup_status(jid):
     r = q("SELECT status, result FROM jobs WHERE id = ?", (jid,))
     if not r:
@@ -185,7 +197,7 @@ def api():
                                 AND (z.status NOT IN ('error', 'no seat map', 'unreadable') OR l.status IN ('error', 'no seat map', 'unreadable'))) AS changed
                       FROM latest l LEFT JOIN seats p ON p.rowid = l.prev_rid"""),
         "history": history(),
-        "alerts": q("SELECT ts, msg FROM logs WHERE msg LIKE 'ALERT:%' ORDER BY rowid DESC LIMIT 50"),
+        "alerts": q("SELECT rowid AS id, ts, msg FROM logs WHERE msg LIKE 'ALERT:%' ORDER BY rowid DESC LIMIT 50"),
         "logs": q("SELECT ts, msg FROM logs ORDER BY rowid DESC LIMIT 300"),
         "last": (q("SELECT MAX(ts) t FROM logs") or [{}])[0].get("t"),
     }
@@ -236,11 +248,16 @@ input::placeholder{color:var(--mute)}
 .switch:checked{background:var(--good)}.switch:checked::after{transform:translateX(12px)}
 
 /* layout */
-.grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:32px;align-items:start}
-@media (max-width:1040px){.grid{grid-template-columns:1fr}.shell{padding:12px 16px 48px}}
-section+section{margin-top:40px}
-h2{font-size:15px;line-height:20px;font-weight:600;margin:0 0 12px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-h2 .aside{font-weight:400;color:var(--mute);font-size:13px}
+@media (max-width:1040px){.shell{padding:12px 16px 48px}}
+details.sec+details.sec{margin-top:32px}
+details.sec>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px;border-radius:6px}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec:not([open])>summary{margin-bottom:0}
+summary .chev{display:inline-flex;color:var(--mute);transition:transform .15s var(--ease)}
+details.sec:not([open]) .chev{transform:rotate(-90deg)}
+summary:hover h2{color:var(--fg2)}
+h2{font-size:15px;line-height:20px;font-weight:600;margin:0;display:inline-flex;align-items:center;gap:6px}
+.aside{font-weight:400;color:var(--mute);font-size:13px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
 
 /* numbers */
@@ -281,7 +298,9 @@ i.t-good{background:var(--good)}i.t-open{background:var(--fg2)}i.t-sold{backgrou
 .empty{color:var(--fg2);padding:24px;border:1px dashed var(--line2);border-radius:12px}
 
 /* tracking */
-.block+.block{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.track{display:grid;grid-template-columns:1fr 1fr;gap:16px 32px}
+.track .block+.block{border-left:1px solid var(--line);padding-left:32px;margin-left:-16px}
+@media (max-width:900px){.track{grid-template-columns:1fr}.track .block+.block{border-left:0;padding-left:0;margin-left:0;border-top:1px solid var(--line);padding-top:16px}}
 .block h3{font-size:13px;font-weight:500;color:var(--fg2);margin:0 0 4px}
 .trow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:8px 12px;padding:8px 0}
 .trow+.trow{border-top:1px solid var(--line)}
@@ -314,14 +333,16 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
 
 /* alerts + log */
 .alerts{list-style:none;margin:0;padding:0 16px;max-height:420px;overflow:auto}
-.alerts li{display:grid;grid-template-columns:8px minmax(0,1fr);gap:2px 12px;padding:12px 0}
+.alerts li{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;align-items:start}
+.alerts-head{display:flex;justify-content:flex-end;padding:8px 8px 0}
+.alerts li button.icon{margin:-4px 0}
 .alerts li+li{border-top:1px solid var(--line)}
 .alerts .k{width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--mute)}
 .k.good{background:var(--good)}.k.new{background:var(--accent)}.k.bad{background:var(--bad)}
 .alerts .b{grid-column:2;color:var(--fg2);font-size:13px}.alerts time{grid-column:2;font:12px/16px var(--mono);color:var(--mute)}
 .log{max-height:360px;overflow:auto;padding:12px 16px}
 .log pre{margin:0;font:12px/20px var(--mono);color:var(--fg2);white-space:pre-wrap;word-break:break-word}
-#filter{width:220px;height:28px;font-size:13px}
+#filter{width:220px;height:28px;font-size:13px;margin-bottom:8px}
 </style></head><body><div class="shell">
 <header class="top">
   <div class="brand">Show watcher</div>
@@ -335,22 +356,23 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
   <div class="stat"><div class="n" id="st-sold">–</div><div class="l">Sold out</div></div>
   <div class="stat"><div class="n" id="st-alerts">–</div><div class="l">Alerts sent</div></div>
 </div>
-<div class="grid">
-  <div>
-    <section><h2>Shows <span class="aside legend">Last 40 checks
-      <span><i class="t-good"></i>good seats</span><span><i class="t-open"></i>seats free</span><span><i class="t-sold"></i>sold out</span></span></h2>
-      <div id="shows"></div></section>
-    <section><h2>Log <input id="filter" type="search" placeholder="Filter"></h2><div class="panel log"><pre id="logtext"></pre></div></section>
-  </div>
-  <aside>
-    <section><h2>Tracking <span class="aside">applies on the next round</span></h2>
-      <div class="panel">
-        <div class="block"><h3>Movies</h3><div id="movies"></div><div class="adder" id="add-movie"></div></div>
-        <div class="block"><h3>Cinemas</h3><div id="cinemas"></div><div class="adder" id="add-cinema"></div></div>
-      </div></section>
-    <section><h2>Alerts</h2><div class="panel" style="padding:0"><ul class="alerts" id="alerts"></ul></div></section>
-  </aside>
-</div>
+<details class="sec" id="sec-tracking" open><summary><h2><span class="chev"><span data-icon="chev"></span></span>Tracking</h2>
+    <span class="aside" id="sum-tracking"></span></summary>
+  <div class="panel track">
+    <div class="block"><h3>Movies</h3><div id="movies"></div><div class="adder" id="add-movie"></div></div>
+    <div class="block"><h3>Cinemas</h3><div id="cinemas"></div><div class="adder" id="add-cinema"></div></div>
+  </div></details>
+<details class="sec" id="sec-shows" open><summary><h2><span class="chev"><span data-icon="chev"></span></span>Shows</h2>
+    <span class="aside" id="sum-shows"></span>
+    <span class="aside legend">Last 40 checks <span><i class="t-good"></i>good seats</span><span><i class="t-open"></i>seats free</span><span><i class="t-sold"></i>sold out</span></span></summary>
+  <div id="shows"></div></details>
+<details class="sec" id="sec-alerts" open><summary><h2><span class="chev"><span data-icon="chev"></span></span>Alerts</h2>
+    <span class="aside" id="sum-alerts"></span></summary>
+  <div class="panel" style="padding:0"><div class="alerts-head"><button type="button" id="clear-alerts"><span data-icon="trash"></span>Clear all</button></div>
+    <ul class="alerts" id="alerts"></ul></div></details>
+<details class="sec" id="sec-log"><summary><h2><span class="chev"><span data-icon="chev"></span></span>Log</h2>
+    <span class="aside">every check, newest first</span></summary>
+  <div class="panel log"><input id="filter" type="search" placeholder="Filter"><pre id="logtext"></pre></div></details>
 </div><script>
 const $ = s => document.querySelector(s);
 const ICONS = {
@@ -358,7 +380,7 @@ const ICONS = {
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   link: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
-  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'};
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>', chev: '<path d="m6 9 6 6 6-6"/>'};
 const svg = n => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const icon = n => h("span", {class: "ico", html: svg(n)});
 document.querySelectorAll("[data-icon]").forEach(e => { e.className = "ico"; e.innerHTML = svg(e.dataset.icon); });
@@ -409,6 +431,10 @@ async function refresh() {
   $("#st-shows").textContent = live.length;
   $("#st-sold").textContent = live.filter(s => s.status === "sold out").length;
   $("#st-alerts").textContent = data.alerts.length;
+  $("#sum-shows").textContent = `${live.length} shows${good ? ` · ${good} with good seats` : ""}`;
+  $("#sum-alerts").textContent = data.alerts.length ? `${data.alerts.length}` : "none";
+  const onM = cfg.movies.filter(m => m.enabled !== false).length, onC = cfg.cinemas.filter(c => c.enabled !== false).length;
+  $("#sum-tracking").textContent = `${onM} of ${cfg.movies.length} movies · ${onC} of ${cfg.cinemas.length} cinemas · changes apply on the next round`;
   renderShows(shows);
   renderAlerts(data.alerts);
   renderLogs();
@@ -492,9 +518,22 @@ function renderAlerts(alerts) {
   for (const a of alerts) {
     const [title, body] = a.msg.replace(/^ALERT:\s*/, "").split(" | ");
     const k = title.startsWith("Good seats") ? "good" : title.startsWith("New show") ? "new" : /blocked|failed/i.test(title) ? "bad" : "";
-    ul.append(h("li", {}, h("span", {class: "k " + k}), h("span", {}, title), body && h("span", {class: "b"}, body), h("time", {}, a.ts.slice(5, 16).replace("-", "/"))));
+    ul.append(h("li", {}, h("span", {class: "k " + k}), h("span", {}, title), button("x", "Delete this alert", () => delAlerts([a.id])),
+      body && h("span", {class: "b"}, body), h("time", {}, a.ts.slice(5, 16).replace("-", "/"))));
   }
 }
+async function delAlerts(ids) {
+  const r = await post("alerts", {delete: ids});
+  if (!r.ok) alert("Not deleted: " + r.statusText);
+  refresh();
+}
+$("#clear-alerts").onclick = () => data.alerts.length && confirm(`Delete all ${data.alerts.length} alerts?`) && delAlerts("all");
+// remember which sections you collapsed
+document.querySelectorAll("details.sec").forEach(d => {
+  const k = "open:" + d.id, v = localStorage.getItem(k);
+  if (v !== null) d.open = v === "1";
+  d.addEventListener("toggle", () => localStorage.setItem(k, d.open ? "1" : "0"));
+});
 function renderLogs() {
   const f = $("#filter").value.toLowerCase();
   $("#logtext").textContent = data.logs.filter(l => !f || l.msg.toLowerCase().includes(f)).map(l => l.ts.slice(11) + "  " + l.msg).join("\n") || "No log lines";
@@ -683,12 +722,15 @@ class H(BaseHTTPRequestHandler):
             return
         # JSON-only: a cross-site page can't send this without a CORS preflight, which we never answer
         path = urlparse(self.path).path
-        if path not in ("/config", "/lookup") or self.headers.get("Content-Type") != "application/json":
+        if path not in ("/config", "/lookup", "/alerts") or self.headers.get("Content-Type") != "application/json":
             return self.send_error(400, "bad request")
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             if path == "/config":
                 save_tracking(body)
+                return self.reply({"ok": True})
+            if path == "/alerts":
+                delete_alerts(body)
                 return self.reply({"ok": True})
             return self.reply({"id": start_lookup(body)})
         except (ValueError, KeyError, TypeError, AttributeError) as e:

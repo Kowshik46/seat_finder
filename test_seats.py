@@ -51,4 +51,13 @@ assert [t["name"] for t in w.expand(cfg)] == ["M - A - 16/12"]
 cfg = {"cinemas": [{"name": "A", "url": "u/"}, {"name": "B", "url": "v/"}],
        "movies": [{"name": "M", "keywords": ["m"], "dates": ["20261216"], "cinemas": ["B"]}, {"name": "N", "keywords": ["n"], "dates": ["20261217"]}]}
 assert [t["name"] for t in w.expand(cfg)] == ["N - A - 17/12", "M - B - 16/12", "N - B - 17/12"]
+# old seat checks and log lines are cleaned up, alerts and recent rows stay
+w.DB = __import__("sqlite3").connect(":memory:", isolation_level=None)
+w.DB.executescript("CREATE TABLE seats (ts TEXT, name TEXT, url TEXT, status TEXT, free INT, good INT);"
+                   "CREATE TABLE logs (ts TEXT, msg TEXT); CREATE TABLE jobs (id INTEGER PRIMARY KEY, ts TEXT, kind TEXT, input TEXT, status TEXT, result TEXT);"
+                   "INSERT INTO seats VALUES ('2020-01-01 00:00:00','a','u','sold out',0,0), (datetime('now','localtime'),'a','u','sold out',0,0);"
+                   "INSERT INTO logs VALUES ('2020-01-01 00:00:00','old line'), ('2020-01-01 00:00:00','ALERT: Good seats | x'), (datetime('now','localtime'),'new');")
+w.prune(7)
+assert w.DB.execute("SELECT COUNT(*) FROM seats").fetchone()[0] == 1
+assert [m for m, in w.DB.execute("SELECT msg FROM logs WHERE msg != 'new' AND msg NOT LIKE 'cleaned%'")] == ["ALERT: Good seats | x"]
 print("ok")
