@@ -177,12 +177,12 @@ def api():
                         SELECT s.*, s.rowid AS rid,
                                (SELECT MAX(free) FROM seats x WHERE x.url = s.url) AS max_free,
                                (SELECT COUNT(*) FROM seats x WHERE x.url = s.url) AS checks,
-                               (SELECT MAX(rowid) FROM seats y WHERE y.url = s.url AND y.status NOT IN ('error', 'no seat map')
+                               (SELECT MAX(rowid) FROM seats y WHERE y.url = s.url AND y.status NOT IN ('error', 'no seat map', 'unreadable')
                                   AND (y.status IS NOT s.status OR y.free IS NOT s.free)) AS prev_rid
                         FROM seats s JOIN (SELECT url, MAX(rowid) r FROM seats GROUP BY url) m ON s.rowid = m.r)
                       SELECT l.*, p.status AS prev_status, p.free AS prev_free, p.good AS prev_good,
                              (SELECT MIN(ts) FROM seats z WHERE z.url = l.url AND z.rowid > COALESCE(l.prev_rid, 0)
-                                AND (z.status NOT IN ('error', 'no seat map') OR l.status IN ('error', 'no seat map'))) AS changed
+                                AND (z.status NOT IN ('error', 'no seat map', 'unreadable') OR l.status IN ('error', 'no seat map', 'unreadable'))) AS changed
                       FROM latest l LEFT JOIN seats p ON p.rowid = l.prev_rid"""),
         "history": history(),
         "alerts": q("SELECT ts, msg FROM logs WHERE msg LIKE 'ALERT:%' ORDER BY rowid DESC LIMIT 50"),
@@ -439,7 +439,7 @@ const kind = st => st === "GOOD SEATS" ? "good" : st === "open" ? "open" : st ==
 function statusText(s) {
   if (s.status === "GOOD SEATS") return cfg.together === 2 ? `${s.good} good ${s.good === 1 ? "pair" : "pairs"}` : `${s.good} good blocks`;
   if (s.status === "open") return `${s.free} free`;
-  return {"sold out": "Sold out", "no seat map": "No seat map", error: "Check failed"}[s.status] || s.status;
+  return {"sold out": "Sold out", "no seat map": "No seat map", error: "Check failed", unreadable: "Map unreadable"}[s.status] || s.status;
 }
 function detailText(s) {
   if (s.status === "GOOD SEATS") return `${s.free} free in total`;

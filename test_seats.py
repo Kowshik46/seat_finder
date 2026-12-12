@@ -33,6 +33,16 @@ aaa = json.load(open("test_data/aaa_20261213.json"))
 led = w.find_shows(aaa, ["Train", "Alias Rukmini", "AOT", "Idupu", "Vrushakarma"], ["LED SCREEN"], "20261213")
 assert led and all(s["label"] == "LED SCREEN DOLBY ATMOS" for s in led), led
 
+# good blocks on a synthetic hall: 20 seats a row, 5 rows, back row first
+row = lambda free: [(x * 10, x in free) for x in range(20)]
+hall = lambda back: [row(back)] + [row(set())] * 4
+assert w.good_blocks(hall({8, 9, 10})) == [(1, 2, 8)]              # 3 together = one block, not two overlapping
+assert w.good_blocks(hall({8, 10})) == []                           # free but not next to each other
+assert w.good_blocks(hall({1, 2})) == []                            # together but on the edge
+assert w.good_blocks([row(set())] * 4 + [row({9, 10})]) == []       # together but in the front row
+# a different pair opening up while the count stays the same is still new (what check_seats alerts on)
+assert set(w.good_blocks(hall({11, 12}))) - set(w.good_blocks(hall({8, 9}))) == {(1, 2, 11)}
+
 # switched-off cinemas/movies are skipped
 cfg = {"cinemas": [{"name": "A", "url": "u/"}, {"name": "B", "url": "v/", "enabled": False}],
        "movies": [{"name": "M", "keywords": ["m"], "dates": ["20261216"]}, {"name": "N", "keywords": ["n"], "dates": ["1"], "enabled": False}]}

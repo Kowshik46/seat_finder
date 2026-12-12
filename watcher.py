@@ -228,7 +228,8 @@ def find_seats(rgb, w, h):
 
 def good_blocks(rows, back_fraction=0.6, middle_fraction=0.5, together=2):
     """Blocks of `together` adjacent free seats in the back `back_fraction` rows and middle `middle_fraction` width.
-    Returns [(row_from_back, n_free_in_block)] (1 = last row)."""
+    Returns [(row_from_back, together, first_seat_index)] (row 1 = last row). A longer run counts once:
+    the run passes `together` on its way up, so 3 or 4 free in a row is one block, not overlapping ones."""
     xs = [x for r in rows for x, _ in r]
     if not xs:
         return []
@@ -237,13 +238,14 @@ def good_blocks(rows, back_fraction=0.6, middle_fraction=0.5, together=2):
     pitch = sorted(b[0] - a[0] for r in rows for a, b in zip(r, r[1:]))[0] if any(len(r) > 1 for r in rows) else 1
     out = []
     for i, r in enumerate(rows[: max(1, round(len(rows) * back_fraction))]):
-        run, prev = 0, None
-        for x, av in r:
+        run, prev, start = 0, None, 0
+        for j, (x, av) in enumerate(r):
             ok = av and m0 <= x <= m1
             run = run + 1 if ok and prev is not None and x - prev <= pitch * 1.5 else (1 if ok else 0)
+            start = j if run == 1 else start
             prev = x if ok else None
             if run == together:
-                out.append((i + 1, together))
+                out.append((i + 1, together, start))
     return out
 
 
@@ -283,15 +285,21 @@ async def check_seats(page, sw, state, first):
     import base64
     w, h, b64 = data
     rows = find_seats(base64.b64decode(b64), w, h)
+    if sum(len(r) for r in rows) < 20:  # a canvas, but no seat grid we recognise: don't pretend it's sold out
+        log(f"{sw['name']}: seat map unreadable ({len(rows)} rows found), screenshot saved")
+        await page.screenshot(path=str(SHOTS / f"unreadable_{int(time.time())}.png"))
+        record(sw, "unreadable")
+        return
     blocks = good_blocks(rows, sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), sw.get("together", 2))
     free = sum(av for r in rows for _, av in r)
     log(f"{sw['name']}: {len(rows)} rows, {free} free seats, {len(blocks)} good block(s)")
     record(sw, "GOOD SEATS" if blocks else "open", free, len(blocks))
-    if blocks and len(blocks) > state.get("blocks", 0):
-        where = ", ".join(f"row {r} from back" for r, _ in blocks[:5])
+    new = set(blocks) - state.get("seen", set())  # alert on blocks we haven't seen, not just a higher count
+    if new:
+        where = ", ".join(sorted({f"row {r} from back" for r, _, _ in new}))
         await page.screenshot(path=str(SHOTS / f"seats_{int(time.time())}.png"))
-        notify(f"Good seats: {sw['name']}", f"{len(blocks)} block(s) of {sw.get('together', 2)} together: {where}", url)
-    state["blocks"] = len(blocks)
+        notify(f"Good seats: {sw['name']}", f"{len(new)} new block(s) of {sw.get('together', 2)} together: {where}", url)
+    state["seen"] = set(blocks)
 
 
 # ---------------- lookups for the dashboard ----------------
