@@ -71,6 +71,7 @@ Easiest: start with the example config and use **Add cinema** / **Add movie** on
 | `seat_defaults.together` | `2` | Adjacent free seats needed |
 | `interval_seconds` | `[30, 50]` | Random pause between rounds |
 | `parallel_seat_checks` | `4` | Seat maps opened at once |
+| `keep_days` | `7` | Seat checks and log lines older than this are deleted (alerts are kept). About 0.5 MB per show per day otherwise |
 | `notify.callmebot_whatsapp`, `notify.email` | off | Extra alert channels besides ntfy |
 
 **Cinema link:** open the cinema on BookMyShow (the page listing all its showtimes) and copy the address bar. A date at the end is fine.
