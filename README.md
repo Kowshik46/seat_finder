@@ -45,6 +45,8 @@ python3 dashboard.py                 # 3. in another terminal → http://localho
 
 ## Configure
 
+Most settings below can also be changed in the dashboard's **Settings** section (seats together, back rows %, middle %, pause, seat maps at once, days kept, ntfy topic). They apply on the next round.
+
 Easiest: start with the example config and use **Add cinema** / **Add movie** on the dashboard. The watcher re-reads `config.json` every round, so changes apply within a minute without a restart.
 
 ```jsonc

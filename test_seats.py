@@ -60,4 +60,18 @@ w.DB.executescript("CREATE TABLE seats (ts TEXT, name TEXT, url TEXT, status TEX
 w.prune(7)
 assert w.DB.execute("SELECT COUNT(*) FROM seats").fetchone()[0] == 1
 assert [m for m, in w.DB.execute("SELECT msg FROM logs WHERE msg != 'new' AND msg NOT LIKE 'cleaned%'")] == ["ALERT: Good seats | x"]
+# dashboard Settings: round-trip into config.json fields, and bad values are refused
+import dashboard as d
+c = {"seat_defaults": {"together": 2}, "notify": {"ntfy_topic": "t", "email": {"user": "keep"}}}
+s = {**d.settings(c), "together": 3, "back": 70, "wait_min": 12, "wait_max": 25, "parallel": 6, "keep_days": 3, "ntfy_topic": "new-topic"}
+d.apply_settings(c, s)
+assert c["seat_defaults"] == {"together": 3, "back_fraction": 0.7, "middle_fraction": 0.5} and c["interval_seconds"] == [12, 25]
+assert c["parallel_seat_checks"] == 6 and c["keep_days"] == 3 and c["notify"] == {"ntfy_topic": "new-topic", "email": {"user": "keep"}}
+assert d.settings(c) == s
+for bad in ({"together": 0}, {"back": 101}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"}):
+    try:
+        d.apply_settings({}, {**s, **bad})
+        raise AssertionError(f"accepted {bad}")
+    except ValueError:
+        pass
 print("ok")

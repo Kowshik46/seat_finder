@@ -73,9 +73,9 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
 
 ## Dashboard rules
 - One file, no build step and no JS framework. Keep it that way.
-- Design: graphite neutrals with one amber accent; green for good and red for sold. Show cards look like ticket stubs. Icons are Lucide inline SVGs. Fonts are system fonts plus a monospace font. Light and dark themes.
+- Design: graphite neutrals with one amber accent; green for good and red for sold. Show cards look like ticket stubs. Icons are Lucide inline SVGs. Fonts are system fonts plus a monospace font. Light and dark themes: `data-theme` on <html>, set before first paint from localStorage or the device, flipped by the header sun/moon button.
 - Don't add gradients, glows, emoji or uppercase tracked labels.
-- Layout is one column of collapsible `<details class="sec">` sections in this order: Tracking (Movies and Cinemas side by side), Shows, Alerts, then Log (closed by default). Open or closed state is saved in localStorage as `open:<id>`.
+- Layout is one column of collapsible `<details class="sec">` sections in this order: Tracking (Movies and Cinemas side by side), Settings (closed by default; `settings()`/`apply_settings()` map it to config.json and validate ranges), Shows, Alerts, then Log (closed by default). Open or closed state is saved in localStorage as `open:<id>`.
 - `q()` is read-only; `write()` is for the few mutations.
 - POST endpoints (`/config`, `/lookup`, `/alerts`) require `Content-Type: application/json`. This is the CSRF guard; keep it.
 - `save_tracking` validates everything: names, BMS-only URLs (`cinema_url`), no duplicates, and movie `cinemas` that exist. It writes the file atomically.

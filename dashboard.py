@@ -88,7 +88,40 @@ def history(per_show=40):
 def tracking():
     c = json.load(open(CONFIG))
     return {"cinemas": c.get("cinemas", []), "movies": c.get("movies", []),
-            "together": c.get("seat_defaults", {}).get("together", 2)}
+            "together": c.get("seat_defaults", {}).get("together", 2), "settings": settings(c)}
+
+
+def settings(c):
+    """The config.json settings the dashboard can change, in the units it shows."""
+    s, (lo, hi) = c.get("seat_defaults", {}), c.get("interval_seconds", [10, 20])
+    return {"together": s.get("together", 2), "back": round(s.get("back_fraction", 0.6) * 100),
+            "middle": round(s.get("middle_fraction", 0.5) * 100), "wait_min": lo, "wait_max": hi,
+            "parallel": c.get("parallel_seat_checks", 4), "keep_days": c.get("keep_days", 7),
+            "ntfy_topic": c.get("notify", {}).get("ntfy_topic", "")}
+
+
+def _int(v, lo, hi, what):
+    if type(v) is not int or not lo <= v <= hi:
+        raise ValueError(f"{what} must be a whole number from {lo} to {hi}")
+    return v
+
+
+def apply_settings(cfg, s):
+    """Validate the Settings panel's values and write them into cfg (the watcher picks them up next round)."""
+    seats = {"together": _int(s["together"], 1, 10, "seats together"),
+             "back_fraction": _int(s["back"], 10, 100, "back rows %") / 100,
+             "middle_fraction": _int(s["middle"], 10, 100, "middle of the row %") / 100}
+    lo, hi = _int(s["wait_min"], 5, 600, "shortest pause"), _int(s["wait_max"], 5, 600, "longest pause")
+    if lo > hi:
+        raise ValueError("the shortest pause is longer than the longest")
+    topic = str(s["ntfy_topic"]).strip()
+    if topic and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
+        raise ValueError("an ntfy topic is letters, numbers, - and _ only")
+    cfg.setdefault("seat_defaults", {}).update(seats)
+    cfg["interval_seconds"] = [lo, hi]
+    cfg["parallel_seat_checks"] = _int(s["parallel"], 1, 8, "seat maps at once")
+    cfg["keep_days"] = _int(s["keep_days"], 1, 90, "days to keep")
+    cfg.setdefault("notify", {})["ntfy_topic"] = topic
 
 
 def cinema_url(u):
@@ -138,6 +171,8 @@ def save_tracking(body):
         raise ValueError("that cinema is already tracked")
     cfg = json.load(open(CONFIG))
     cfg["cinemas"], cfg["movies"] = cinemas, movies
+    if "settings" in body:
+        apply_settings(cfg, body["settings"])
     with open(CONFIG + ".tmp", "w") as f:
         json.dump(cfg, f, indent=2)
     os.replace(CONFIG + ".tmp", CONFIG)  # atomic: the watcher never reads a half-written file
@@ -204,14 +239,16 @@ def api():
 
 
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Show watcher</title><style>
-:root{color-scheme:light dark;
+<title>Show watcher</title>
+<script>/* before first paint: your saved theme, else the device's */
+document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script><style>
+:root{color-scheme:light;
 --bg:#fafafa;--card:#fff;--raised:#f4f4f5;--line:rgba(23,23,23,.08);--line2:rgba(23,23,23,.16);
 --fg:#171717;--fg2:#525252;--mute:#737373;--accent:#b45309;--on-accent:#fff;--good:#15803d;--bad:#dc2626;
 --ease:cubic-bezier(.22,1,.36,1);--sans:Inter,Geist,system-ui,-apple-system,"Segoe UI",sans-serif;
 --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#141415;--card:#19191b;--raised:#232325;--line:rgba(237,237,237,.08);
---line2:rgba(237,237,237,.16);--fg:#ededed;--fg2:#a1a1a6;--mute:#85858b;--accent:#f5a524;--on-accent:#1c1404;--good:#4cc38a;--bad:#e5484d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#141415;--card:#19191b;--raised:#232325;--line:rgba(237,237,237,.08);
+--line2:rgba(237,237,237,.16);--fg:#ededed;--fg2:#a1a1a6;--mute:#85858b;--accent:#f5a524;--on-accent:#1c1404;--good:#4cc38a;--bad:#e5484d}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/20px var(--sans);-webkit-font-smoothing:antialiased}
 .shell{max-width:1440px;margin:0 auto;padding:16px 32px 64px}
@@ -237,7 +274,7 @@ button.primary{background:var(--accent);border-color:transparent;color:var(--on-
 button.primary:hover{background:color-mix(in srgb,var(--accent) 86%,var(--fg))}
 button.icon{width:28px;height:28px;padding:0;justify-content:center;border-color:transparent;background:transparent;color:var(--mute)}
 button.icon:hover{background:var(--raised);color:var(--fg)}
-input[type=text],input[type=url],input[type=date],input[type=search]{font:inherit;height:32px;padding:0 10px;border-radius:8px;
+input[type=text],input[type=url],input[type=date],input[type=search],input[type=number]{font:inherit;height:32px;padding:0 10px;border-radius:8px;
   border:1px solid var(--line2);background:var(--bg);color:var(--fg);width:100%;min-width:0}
 input::placeholder{color:var(--mute)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -326,6 +363,15 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
 .opt small{grid-column:2;color:var(--mute);font-size:12px;line-height:16px}
 .lookup details summary{cursor:pointer;color:var(--fg2);font-size:12px}
 .hint{color:var(--mute);font-size:12px;line-height:16px;margin:0;font-weight:400}
+.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px 32px}
+.field{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 12px;padding:8px 0}
+.field+.field{border-top:1px solid var(--line)}
+.field label{color:var(--fg)}
+.field .num{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:12px}
+.field .unit{width:28px}
+.field input[type=number]{width:72px;text-align:right;font-variant-numeric:tabular-nums}
+.field input[type=text]{width:180px}
+.field .hint{grid-column:1/-1}
 .err{color:var(--bad);font-size:13px;margin:0}
 .working{display:flex;gap:8px;align-items:center;color:var(--fg2);font-size:13px}
 .spin{width:14px;height:14px;border:1.5px solid var(--line2);border-top-color:var(--fg2);border-radius:50%;animation:spin .8s linear infinite;flex:none}
@@ -348,7 +394,7 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
   <div class="brand">Show watcher</div>
   <div id="svc" class="svc"><span class="dot"></span><span id="svc-text">Loading</span></div>
   <div id="meta" class="meta"></div>
-  <div class="end"><span id="updated" class="meta"></span><button id="refresh" type="button"><span data-icon="refresh"></span>Refresh</button></div>
+  <div class="end"><span id="updated" class="meta"></span><button id="theme" class="icon" type="button"></button><button id="refresh" type="button"><span data-icon="refresh"></span>Refresh</button></div>
 </header>
 <div class="stats">
   <div class="stat lead" id="st-good"><div class="n">–</div><div class="l">Shows with good seats now</div></div>
@@ -362,6 +408,9 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
     <div class="block"><h3>Movies</h3><div id="movies"></div><div class="adder" id="add-movie"></div></div>
     <div class="block"><h3>Cinemas</h3><div id="cinemas"></div><div class="adder" id="add-cinema"></div></div>
   </div></details>
+<details class="sec" id="sec-settings"><summary><h2><span class="chev"><span data-icon="chev"></span></span>Settings</h2>
+    <span class="aside" id="sum-settings"></span></summary>
+  <div class="panel settings" id="settings"></div></details>
 <details class="sec" id="sec-shows" open><summary><h2><span class="chev"><span data-icon="chev"></span></span>Shows</h2>
     <span class="aside" id="sum-shows"></span>
     <span class="aside legend">Last 40 checks <span><i class="t-good"></i>good seats</span><span><i class="t-open"></i>seats free</span><span><i class="t-sold"></i>sold out</span></span></summary>
@@ -380,7 +429,9 @@ const ICONS = {
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   link: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
-  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>', chev: '<path d="m6 9 6 6 6-6"/>'};
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>', chev: '<path d="m6 9 6 6 6-6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'};
 const svg = n => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const icon = n => h("span", {class: "ico", html: svg(n)});
 document.querySelectorAll("[data-icon]").forEach(e => { e.className = "ico"; e.innerHTML = svg(e.dataset.icon); });
@@ -576,6 +627,39 @@ function renderTracking(t) {
       [open, button("trash", "Stop tracking " + c.name, () => confirm(`Stop tracking ${c.name}?`) && (t.cinemas.splice(i, 1), save()))],
       [scr]));
   });
+  renderSettings(t.settings);
+}
+const SETTINGS = [
+  ["Good seats", [
+    ["together", "Seats together", 1, 10, "", "Alert when this many free seats sit side by side"],
+    ["back", "Back rows", 10, 100, "%", "60% = only the back 60% of rows count"],
+    ["middle", "Middle of the row", 10, 100, "%", "50% = skip a quarter of each row at both ends"]]],
+  ["Checking", [
+    ["wait_min", "Pause, at least", 5, 600, "s", ""],
+    ["wait_max", "Pause, at most", 5, 600, "s", "A random pause in this range between rounds"],
+    ["parallel", "Seat maps at once", 1, 8, "", "More is faster but needs more CPU. 4 suits a 2-CPU VM"]]],
+  ["History and alerts", [
+    ["keep_days", "Keep checks for", 1, 90, "days", "Older checks and log lines are deleted. Alerts are kept"],
+    ["ntfy_topic", "ntfy topic", 0, 0, "", "Your phone subscribes to this in the ntfy app. Empty = no phone alerts"]]],
+];
+function renderSettings(s) {
+  $("#sum-settings").textContent = `${s.together} together · back ${s.back}% · middle ${s.middle}% · ${s.wait_min}–${s.wait_max} s pause`;
+  const box = $("#settings"); box.textContent = "";
+  SETTINGS.forEach(([title, fields]) => box.append(h("div", {class: "block"}, h("h3", {}, title), ...fields.map(([k, label, lo, hi, unit, hint]) => {
+    const id = "set-" + k, text = k === "ntfy_topic";
+    const input = h("input", text ? {id, type: "text", value: s[k], spellcheck: "false", autocomplete: "off"}
+                                  : {id, type: "number", value: s[k], min: lo, max: hi, step: 1, inputmode: "numeric"});
+    input.onchange = () => {
+      const v = text ? input.value.trim() : Number(input.value);
+      if (!text && !(Number.isInteger(v) && v >= lo && v <= hi)) { alert(`${label}: a whole number from ${lo} to ${hi}`); cfgJson = ""; return renderTracking(cfg); }
+      if (text && v === "" && !confirm("Without a topic you won't get phone alerts. Clear it?")) { input.value = s[k]; return; }
+      cfg.settings = {...s, [k]: v};
+      if (k === "wait_min" && v > cfg.settings.wait_max) cfg.settings.wait_max = v;
+      if (k === "wait_max" && v < cfg.settings.wait_min) cfg.settings.wait_min = v;
+      save();
+    };
+    return h("div", {class: "field"}, h("label", {for: id}, label), h("span", {class: "num"}, input, h("span", {class: "unit"}, unit)), hint && h("p", {class: "hint"}, hint));
+  }))));
 }
 function button(ic, label, onclick) { return h("button", {class: "icon", type: "button", title: label, "aria-label": label, onclick}, icon(ic)); }
 function trow(item, name, acts, extra) {
@@ -688,6 +772,18 @@ function showMovie(res, out, idle) {
 
 $("#filter").oninput = renderLogs;
 $("#refresh").onclick = refresh;
+function showTheme() {  // the button shows where it takes you
+  const dark = document.documentElement.dataset.theme === "dark", b = $("#theme");
+  b.innerHTML = svg(dark ? "sun" : "moon"); b.title = b.ariaLabel = dark ? "Switch to light mode" : "Switch to dark mode";
+}
+$("#theme").onclick = () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t; localStorage.setItem("theme", t); showTheme();
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", e => {  // follow the device until you pick one
+  if (!localStorage.getItem("theme")) { document.documentElement.dataset.theme = e.matches ? "dark" : "light"; showTheme(); }
+});
+showTheme();
 refresh(); setInterval(refresh, 10000);
 </script></body></html>"""
 
