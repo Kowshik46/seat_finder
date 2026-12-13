@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "status | up = start + deploy main | stop = pause, keeps everything | domain = check DNS, then HTTPS | down = DELETE (settings are saved, seat history is not)"
+        description: "status | up = start + deploy main | stop = pause, keeps everything | save = back up settings to CONFIG_JSON | domain = check DNS, then HTTPS | down = DELETE (settings are saved, seat history is not)"
         type: choice
-        options: [status, up, stop, domain, down]
+        options: [status, up, stop, save, domain, down]
         default: status
       domain:
         description: "domain only: a different address than the DASHBOARD_DOMAIN variable (optional)"

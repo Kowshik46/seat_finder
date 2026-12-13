@@ -97,7 +97,7 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
   - Only run it when the user asks.
 - `down` stops without deleting if copying the database or config fails.
 - The script ends with `esac; exit` on one line. Bash reads a script as it runs, and once it ran stray `down` code after `gcp.sh` was edited mid-run, which deleted the VM. Don't edit gcp.sh while it's running.
-- Phone buttons: `.github/workflows/vm.yml` runs only on workflow_dispatch (status, up, stop, domain, down with a really_delete tick box) and never on a push.
+- Phone buttons: `.github/workflows/vm.yml` runs only on workflow_dispatch (status, up, stop, save, domain, down with a really_delete tick box) and never on a push.
   - It logs in to Google without a stored key, using Workload Identity Federation. `./gcp.sh github` creates the `vm-buttons` service account (compute.admin and serviceAccountUser on this project) and a pool/provider that trusts only this repo's main branch. It prints the repo variables to add (`GCP_PROJECT`, `GCP_SA`, `GCP_WIF_PROVIDER`, `VM_USER`, `VM_TIMEZONE`, `DASHBOARD_DOMAIN`) and the secrets (`DASHBOARD_PASSWORD`, `CONFIG_JSON`).
   - `VM_USER` makes the runner SSH in as the laptop user (`SSH_USER`/`$AT` in gcp.sh), so it uses the same `~/watcher` on the VM.
   - Actions logs are public, so `link` never prints the password when `CI` is set.

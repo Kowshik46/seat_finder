@@ -7,6 +7,7 @@
 #   ./gcp.sh domain NAME your own address instead, e.g. show.example.com. Remembered: every `up` sets it up again
 #   ./gcp.sh stop        pause the VM: everything is kept, only the disk and fixed IP bill. `up` starts it again
 #   ./gcp.sh status      VM state, services, when it switches itself off
+#   ./gcp.sh save        copy the VM's settings into the CONFIG_JSON GitHub secret (down does this too)
 #   ./gcp.sh logs        follow the watcher's log
 #   ./gcp.sh ssh         shell on the VM
 #   ./gcp.sh down        copy watcher.db back and the VM's config.json over yours, then DELETE the VM (asks first; -y to skip)
@@ -252,6 +253,13 @@ save_config_secret() {  # $1 = config file. Keeps the dashboard's settings for t
   echo "settings saved to the CONFIG_JSON GitHub secret: the next VM starts with them"
 }
 
+save() {
+  [ "$(state)" = RUNNING ] || { echo "VM isn't running, so there's nothing to save."; exit 1; }
+  gcloud compute scp "$AT:~/watcher/config.json" "config-$VM.json" --zone "$ZONE" >/dev/null
+  save_config_secret "config-$VM.json"
+  rm -f "config-$VM.json"
+}
+
 down() {
   local s; s=$(state)
   [ -n "$s" ] || { echo "No VM named $VM in $ZONE. Nothing to delete."; return 0; }
@@ -291,6 +299,7 @@ case "${1:-}" in
   domain) domain "${2:-}" ;;
   link) link ;;
   stop) stop ;;
+  save) save ;;
   github) github ;;
   logs) remote "sudo journalctl -u show-watcher -f -o cat" ;;
   ssh) gcloud compute ssh "$AT" --zone "$ZONE" ;;
