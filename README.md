@@ -12,7 +12,7 @@ Premium screens (IMAX, PCX, Dolby, HDR by Barco) sell out in minutes. After that
 
 ```mermaid
 flowchart LR
-  A[Cinema pages<br/>every 30–50 s] --> B[Your movies on<br/>your screens & dates]
+  A[Cinema pages<br/>every 10–20 s] --> B[Your movies on<br/>your screens & dates]
   B --> C[Read each<br/>seat map]
   C --> D{Good seats<br/>free?}
   D -- yes --> E[Phone alert<br/>with link]
@@ -69,7 +69,7 @@ Easiest: start with the example config and use **Add cinema** / **Add movie** on
 | `seat_defaults.back_fraction` | `0.6` | Share of rows, counted from the back, that count as good |
 | `seat_defaults.middle_fraction` | `0.5` | Share of the row width, centred, that counts as good |
 | `seat_defaults.together` | `2` | Adjacent free seats needed |
-| `interval_seconds` | `[30, 50]` | Random pause between rounds |
+| `interval_seconds` | `[10, 20]` | Random pause between rounds |
 | `parallel_seat_checks` | `4` | Seat maps opened at once |
 | `keep_days` | `7` | Seat checks and log lines older than this are deleted (alerts are kept). About 0.5 MB per show per day otherwise |
 | `notify.callmebot_whatsapp`, `notify.email` | off | Extra alert channels besides ntfy |

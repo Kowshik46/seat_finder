@@ -471,7 +471,7 @@ async def main():
                 cfg_mtime = CFG_PATH.stat().st_mtime
                 targets = expand(CFG)
                 urls = list(dict.fromkeys(t["url"] for t in targets))
-                lo, hi = CFG.get("interval_seconds", [30, 50])
+                lo, hi = CFG.get("interval_seconds", [10, 20])
                 for k in [k for k in tabs if k.startswith("http") and k not in urls]:
                     await tabs.pop(k).close()  # cinema/date no longer tracked
                 log(f"tracking {len(targets)} movie/cinema/date combos on {len(urls)} pages")

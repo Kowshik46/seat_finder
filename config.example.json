@@ -1,7 +1,7 @@
 {
   "interval_seconds": [
-    30,
-    50
+    10,
+    20
   ],
   "headless": false,
   "browser_channel": "chrome",
