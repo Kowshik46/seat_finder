@@ -5,31 +5,35 @@
 #   ./gcp.sh dashboard   open the dashboard at http://localhost:8051 through SSH (nothing is public)
 #   ./gcp.sh web         public HTTPS link with a password, for your phone (your own: put it in ./dashboard_password)
 #   ./gcp.sh domain NAME your own address instead, e.g. show.example.com. Remembered: every `up` sets it up again
+#   ./gcp.sh stop        pause the VM: everything is kept, only the disk and fixed IP bill. `up` starts it again
 #   ./gcp.sh status      VM state, services, when it switches itself off
 #   ./gcp.sh logs        follow the watcher's log
 #   ./gcp.sh ssh         shell on the VM
 #   ./gcp.sh down        copy watcher.db back and the VM's config.json over yours, then DELETE the VM (asks first; -y to skip)
+#   ./gcp.sh github      one-time: let the repo's "vm" GitHub Actions workflow press these buttons from your phone
 #
 # The VM stops itself after HOURS (default 48) so a forgotten VM can't bill for long. `up` starts it again.
 # Needs: gcloud CLI, logged in (gcloud auth login), a project with billing (gcloud config set project ...).
 # Override with env vars: VM=show-watcher ZONE=asia-south1-a MACHINE=e2-standard-2 HOURS=48 PORT=8051
+#   SSH_USER (login on the VM, default: yours) TZ_HERE (VM timezone, default: yours; empty = leave it)
 set -euo pipefail
 cd "$(dirname "$0")"
 VM=${VM:-show-watcher} ZONE=${ZONE:-asia-south1-a} MACHINE=${MACHINE:-e2-standard-2} HOURS=${HOURS:-48} PORT=${PORT:-8051}
-TZ_HERE=$(timedatectl show -p Timezone --value 2>/dev/null || echo Asia/Kolkata)
+TZ_HERE=${TZ_HERE-$(timedatectl show -p Timezone --value 2>/dev/null || echo Asia/Kolkata)}
+AT=${SSH_USER:+$SSH_USER@}$VM  # ssh/scp target. GitHub Actions sets SSH_USER so it uses the same home folder as your laptop
 
-remote() { gcloud compute ssh "$VM" --zone "$ZONE" --command "$1"; }
+remote() { gcloud compute ssh "$AT" --zone "$ZONE" --command "$1"; }
 state() {  # VM status, or empty if it doesn't exist. Any other gcloud error (expired login...) stops the script
   local out
   if out=$(gcloud compute instances describe "$VM" --zone "$ZONE" --format='value(status)' 2>&1); then echo "$out"
-  elif ! grep -q "was not found" <<<"$out"; then echo "$out" >&2; exit 1; fi
+  elif ! grep -qE "was not found|has not been used" <<<"$out"; then echo "$out" >&2; exit 1; fi
 }
 
 up() {
-  [ -f config.json ] || { echo "No config.json yet: cp config.example.json config.json, then edit it."; exit 1; }
   local started= s; s=$(state)
   case "$s" in
-    "") gcloud services enable compute.googleapis.com
+    "") [ -f config.json ] || { echo "No config.json yet: cp config.example.json config.json, then edit it."; exit 1; }
+        gcloud services enable compute.googleapis.com || true  # already on in most projects; create says so if not
         gcloud compute instances create "$VM" --zone "$ZONE" --machine-type "$MACHINE" \
           --image-family debian-12 --image-project debian-cloud --boot-disk-size 20GB \
           --max-run-duration "${HOURS}h" --instance-termination-action STOP
@@ -42,12 +46,13 @@ up() {
   echo "copying code..."
   tar czf - watcher.py dashboard.py requirements.txt | remote "mkdir -p ~/watcher && tar xzf - -C ~/watcher"
   if ! remote "test -f ~/watcher/config.json"; then  # only the first time: after that the dashboard edits the VM's copy
-    gcloud compute scp config.json "$VM:~/watcher/config.json" --zone "$ZONE"
+    [ -f config.json ] || { echo "The VM has no config.json and there's none here to copy."; exit 1; }
+    gcloud compute scp config.json "$AT:~/watcher/config.json" --zone "$ZONE"
   fi
   [ -n "$started" ] && remote "date -d '+$HOURS hours' -Iseconds > ~/watcher/vm_stop_at"
 
   echo "setting up (first time takes ~2 minutes)..."
-  gcloud compute ssh "$VM" --zone "$ZONE" --command "bash -s -- $TZ_HERE" <<'EOS'
+  gcloud compute ssh "$AT" --zone "$ZONE" --command "bash -s -- $TZ_HERE" <<'EOS'
 set -e
 cd ~/watcher
 if ! command -v google-chrome >/dev/null; then
@@ -57,7 +62,7 @@ if ! command -v google-chrome >/dev/null; then
   wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
   sudo -E apt-get install -y -qq /tmp/chrome.deb >/dev/null
 fi
-sudo timedatectl set-timezone "$1"  # log times match your clock
+if [ -n "${1:-}" ]; then sudo timedatectl set-timezone "$1"; fi  # log times match your clock
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 unit() {  # name, description, command
@@ -99,18 +104,18 @@ status() {
 dashboard() {
   echo "Dashboard: http://localhost:$PORT   (keep this running; Ctrl+C closes the tunnel)"
   (sleep 4; xdg-open "http://localhost:$PORT" >/dev/null 2>&1 || open "http://localhost:$PORT" >/dev/null 2>&1 || true) &
-  gcloud compute ssh "$VM" --zone "$ZONE" -- -N -L "$PORT:localhost:8050"
+  gcloud compute ssh "$AT" --zone "$ZONE" -- -N -L "$PORT:localhost:8050"
 }
 
 send_password() {  # to choose the password, put it in a dashboard_password file here (gitignored); it's copied to the VM
-  if [ -s dashboard_password ]; then gcloud compute scp dashboard_password "$VM:~/watcher/dashboard_password" --zone "$ZONE"; fi
+  if [ -s dashboard_password ]; then gcloud compute scp dashboard_password "$AT:~/watcher/dashboard_password" --zone "$ZONE"; fi
 }
 
 web() {
   # Public HTTPS link (Cloudflare quick tunnel, no account needed) + a random password on the dashboard.
   # The VM opens no ports: the tunnel connects out. The link changes when the VM restarts; ./gcp.sh link shows it.
   send_password
-  gcloud compute ssh "$VM" --zone "$ZONE" --command "bash -s" <<'EOS'
+  gcloud compute ssh "$AT" --zone "$ZONE" --command "bash -s" <<'EOS'
 set -e
 cd ~/watcher
 if command -v tailscale >/dev/null; then sudo tailscale serve reset 2>/dev/null || true; sudo tailscale down 2>/dev/null || true; fi
@@ -145,8 +150,18 @@ domain() {
   gcloud compute firewall-rules describe "$VM-https" >/dev/null 2>&1 ||
     gcloud compute firewall-rules create "$VM-https" --allow tcp:80,tcp:443 --target-tags "$VM-https"
   gcloud compute instances add-tags "$VM" --zone "$ZONE" --tags "$VM-https"
+  # Start Caddy only once DNS points here: before that every certificate attempt fails, and after
+  # 5 failures in an hour Let's Encrypt refuses this name for an hour.
+  dns=$(getent hosts "$name" | awk '{print $1}' || true)
+  if [ "$dns" != "$ip" ]; then
+    echo
+    echo "DNS: $name points at ${dns:-nothing}, but this VM is $ip. At your domain's DNS settings"
+    echo "     (GoDaddy: My Products > your domain > DNS) add or edit the record:  type A,  name ${name%%.*},  value $ip"
+    echo "     Then run ./gcp.sh domain $name again (or ./gcp.sh up). Until then, ./gcp.sh web gives a temporary link."
+    return 0
+  fi
   send_password
-  gcloud compute ssh "$VM" --zone "$ZONE" --command "bash -s -- $name" <<'EOS'
+  gcloud compute ssh "$AT" --zone "$ZONE" --command "bash -s -- $name" <<'EOS'
 set -e
 cd ~/watcher
 [ -s dashboard_password ] || python3 -c "import secrets; print(secrets.token_urlsafe(12))" > dashboard_password
@@ -160,22 +175,67 @@ sudo systemctl enable -q caddy
 sudo systemctl restart caddy show-dashboard
 sudo systemctl disable -q --now show-web 2>/dev/null || true  # the random link isn't needed any more
 EOS
-  dns=$(getent hosts "$name" | awk '{print $1}' || true)
-  echo
-  if [ "$dns" = "$ip" ]; then echo "DNS: $name already points at this VM ($ip). Nothing to change."
-  else
-    echo "DNS: $name points at ${dns:-nothing}, but this VM is $ip. At your domain's DNS settings"
-    echo "     (GoDaddy: My Products > your domain > DNS) add or edit the record:  type A,  name ${name%%.*},  value $ip"
-    echo "     HTTPS starts working a few minutes after the change is live."
-  fi
+  echo "DNS: $name points at this VM ($ip). HTTPS is ready within a minute."
   link
 }
 
 link() {
+  local pw='cat ~/watcher/dashboard_password'  # GitHub Actions logs of a public repo are public: don't print it there
+  [ -z "${CI:-}" ] || pw='echo "(hidden in CI logs)"'
   remote 'd=$(sudo head -1 /etc/caddy/Caddyfile 2>/dev/null | cut -d" " -f1)
           if systemctl is-active -q caddy && [ -n "$d" ]; then echo "Dashboard: https://$d"
           else echo "Dashboard: $(sudo journalctl -u show-web -o cat | grep -o "https://[a-z0-9-]*\.trycloudflare\.com" | tail -1)"; fi
-          echo "Password:  $(cat ~/watcher/dashboard_password)   (username: anything)"'
+          echo "Password:  $('"$pw"')   (username: anything)"'
+}
+
+stop() {
+  [ "$(state)" = RUNNING ] || { echo "VM isn't running."; return 0; }
+  gcloud compute instances stop "$VM" --zone "$ZONE"
+  echo "stopped: nothing is lost, and only the disk and fixed IP bill (a few rupees a day). ./gcp.sh up starts it again."
+}
+
+github() {
+  # One-time setup so the "vm" workflow (.github/workflows/vm.yml) can run this script from GitHub, e.g. from the
+  # GitHub phone app. Keyless: GitHub proves to Google which repo and branch is asking (Workload Identity
+  # Federation); only runs on this repo's main branch can act as the service account, which has rights in this project only.
+  local project num repo sa pool=github provider=vm-buttons
+  project=$(gcloud config get-value project 2>/dev/null)
+  num=$(gcloud projects describe "$project" --format='value(projectNumber)')
+  repo=$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')
+  sa=vm-buttons@$project.iam.gserviceaccount.com
+  gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
+  gcloud iam service-accounts describe "$sa" >/dev/null 2>&1 ||
+    gcloud iam service-accounts create vm-buttons --display-name "GitHub Actions: VM buttons for $repo"
+  for role in roles/compute.admin roles/iam.serviceAccountUser; do  # manage VMs, and run them as the default VM account
+    for try in 1 2 3 4 5 6; do  # a new service account takes a few seconds to be usable
+      gcloud projects add-iam-policy-binding "$project" --member "serviceAccount:$sa" --role "$role" --condition None --quiet >/dev/null && break
+      [ $try = 6 ] && exit 1; sleep 10
+    done
+  done
+  gcloud iam workload-identity-pools describe $pool --location global >/dev/null 2>&1 ||
+    gcloud iam workload-identity-pools create $pool --location global --display-name "GitHub Actions"
+  gcloud iam workload-identity-pools providers describe $provider --location global --workload-identity-pool $pool >/dev/null 2>&1 ||
+    gcloud iam workload-identity-pools providers create-oidc $provider --location global --workload-identity-pool $pool \
+      --issuer-uri https://token.actions.githubusercontent.com \
+      --attribute-mapping google.subject=assertion.sub,attribute.repository=assertion.repository \
+      --attribute-condition "assertion.repository == '$repo' && assertion.ref == 'refs/heads/main'"
+  gcloud iam service-accounts add-iam-policy-binding "$sa" --role roles/iam.workloadIdentityUser --quiet >/dev/null \
+    --member "principalSet://iam.googleapis.com/projects/$num/locations/global/workloadIdentityPools/$pool/attribute.repository/$repo"
+  cat <<EOF
+
+Done. On github.com/$repo: Settings > Secrets and variables > Actions.
+Variables tab, New repository variable:
+  GCP_PROJECT       $project
+  GCP_SA            $sa
+  GCP_WIF_PROVIDER  projects/$num/locations/global/workloadIdentityPools/$pool/providers/$provider
+  VM_USER           $USER
+  VM_TIMEZONE       $TZ_HERE
+  DASHBOARD_DOMAIN  $(cat dashboard_domain 2>/dev/null || echo "(only if you use ./gcp.sh domain)")
+Secrets tab, New repository secret:
+  DASHBOARD_PASSWORD  your dashboard password
+  CONFIG_JSON         the whole of config.json (only used when the button creates a brand-new VM)
+Then: Actions > vm > Run workflow.
+EOF
 }
 
 down() {
@@ -188,9 +248,9 @@ down() {
   fi
   if [ "$s" = RUNNING ]; then
     # if a copy fails, stop: the VM is kept so nothing is lost
-    gcloud compute scp "$VM:~/watcher/watcher.db" "watcher-$VM.db" --zone "$ZONE" ||
+    gcloud compute scp "$AT:~/watcher/watcher.db" "watcher-$VM.db" --zone "$ZONE" ||
       { echo "Couldn't copy watcher.db, so the VM is kept."; exit 1; }
-    gcloud compute scp "$VM:~/watcher/config.json" "config-$VM.json" --zone "$ZONE" ||
+    gcloud compute scp "$AT:~/watcher/config.json" "config-$VM.json" --zone "$ZONE" ||
       { echo "Couldn't copy config.json, so the VM is kept."; exit 1; }
     # the dashboard edited the VM's config, so it becomes your local one (the old local one is kept as a backup)
     if [ -f config.json ]; then cp config.json config-before-down.json; fi
@@ -212,8 +272,10 @@ case "${1:-}" in
   web) web ;;
   domain) domain "${2:-}" ;;
   link) link ;;
+  stop) stop ;;
+  github) github ;;
   logs) remote "sudo journalctl -u show-watcher -f -o cat" ;;
-  ssh) gcloud compute ssh "$VM" --zone "$ZONE" ;;
+  ssh) gcloud compute ssh "$AT" --zone "$ZONE" ;;
   down) down "${2:-}" ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,/^set /p' "$0" | sed -n 's/^# \{0,1\}//p'; exit 1 ;;
 esac; exit  # on the same line, so bash never reads past here if this file is edited while it runs

@@ -1,0 +1,60 @@
+name: vm
+# Buttons for the Google Cloud VM, e.g. from the GitHub phone app: Actions > vm > Run workflow.
+# Runs only when you press it, never on a push. One-time setup: ./gcp.sh github (it prints what to add here).
+# Logs of a public repo are public: gcp.sh never prints the password, and secrets are masked.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "status | up = start + deploy main | stop = pause, keeps everything | down = DELETE (its data is not saved)"
+        type: choice
+        options: [status, up, stop, down]
+        default: status
+      really_delete:
+        description: "down only: tick to really delete the VM"
+        type: boolean
+        default: false
+
+concurrency: vm  # one button press at a time
+
+permissions:
+  contents: read
+  id-token: write  # lets GitHub prove to Google which repo is asking: no stored key
+
+jobs:
+  vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDSDK_CORE_DISABLE_PROMPTS: "1"
+      SSH_USER: ${{ vars.VM_USER }}
+      TZ_HERE: ${{ vars.VM_TIMEZONE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+      - name: Files gcp.sh expects (from secrets and variables, never the repo)
+        env:
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+          PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          DOMAIN: ${{ vars.DASHBOARD_DOMAIN }}
+        run: |
+          if [ -n "$CONFIG_JSON" ]; then printf '%s\n' "$CONFIG_JSON" > config.json; fi
+          if [ -n "$PASSWORD" ]; then printf '%s\n' "$PASSWORD" > dashboard_password; fi
+          if [ -n "$DOMAIN" ]; then printf '%s\n' "$DOMAIN" > dashboard_domain; fi
+      - name: ./gcp.sh ${{ inputs.action }}
+        env:
+          ACTION: ${{ inputs.action }}
+          REALLY_DELETE: ${{ inputs.really_delete }}
+        run: |
+          if [ "$ACTION" = down ]; then
+            [ "$REALLY_DELETE" = true ] || { echo "Tick 'really_delete' to delete the VM."; exit 1; }
+            ./gcp.sh down -y
+          else
+            ./gcp.sh "$ACTION"
+          fi

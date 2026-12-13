@@ -88,7 +88,9 @@ gcloud auth login && gcloud config set project YOUR_PROJECT
 ./gcp.sh dashboard   # or: private dashboard at localhost:8051 over SSH
 ./gcp.sh status      # running? public link? when does it stop?
 ./gcp.sh logs        # follow the watcher
+./gcp.sh stop        # pause it; everything is kept, `up` starts it again
 ./gcp.sh down        # copy watcher.db + config back, then delete the VM
+./gcp.sh github      # one-time: start/stop/up/down buttons in GitHub Actions, e.g. from the GitHub phone app
 ```
 
 The VM **stops itself after 48 hours**, so a forgotten one can't keep billing. Change this with `HOURS=72 ./gcp.sh up`; running `./gcp.sh up` again starts it back up. Don't run the laptop copy at the same time, or every alert arrives twice.

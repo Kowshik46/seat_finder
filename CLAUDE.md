@@ -90,14 +90,19 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
 - To reach the dashboard:
   - `./gcp.sh dashboard` opens an SSH tunnel to localhost:8051. Nothing is public.
   - `./gcp.sh web` gives a Cloudflare quick-tunnel link plus a password, for phones. A local gitignored `dashboard_password` file sets the password (copied to the VM); otherwise a random one is made. The link changes when the VM restarts; `./gcp.sh link` shows it again.
-  - `./gcp.sh domain NAME` uses your own domain instead. The name is saved to a gitignored `dashboard_domain` file, so every `up` sets it up again and says whether the DNS record needs changing. It promotes the VM's IP to a fixed one (`<vm>-ip`) and opens 80/443 (firewall rule `<vm>-https`, by network tag). Caddy then serves the dashboard with Let's Encrypt HTTPS, and the cloudflared link is switched off. You add a DNS A record once. `down` releases the fixed IP, so a new VM needs the record updated.
+  - `./gcp.sh domain NAME` uses your own domain instead. The name is saved to a gitignored `dashboard_domain` file, so every `up` sets it up again. Caddy is only started once DNS points at the VM (otherwise it prints the A record to add and stops), because failed certificate attempts hit Let's Encrypt's limit of 5 an hour per name. It promotes the VM's IP to a fixed one (`<vm>-ip`) and opens 80/443 (firewall rule `<vm>-https`, by network tag). Caddy then serves the dashboard with Let's Encrypt HTTPS, and the cloudflared link is switched off. You add a DNS A record once. `down` releases the fixed IP, so a new VM needs the record updated.
   - Tailscale was tried and dropped. Don't suggest it.
 - `down` copies `watcher-<vm>.db` back, replaces the local `config.json` with the VM's (old one kept as `config-before-down.json`), then **deletes** the VM.
   - It asks first; `-y` skips the question.
   - Only run it when the user asks.
 - `down` stops without deleting if copying the database or config fails.
 - The script ends with `esac; exit` on one line. Bash reads a script as it runs, and once it ran stray `down` code after `gcp.sh` was edited mid-run, which deleted the VM. Don't edit gcp.sh while it's running.
-- `state()` treats only "was not found" as "no VM". Any other gcloud error stops the script. Example: an expired login (`gcloud auth login`) once made `down` report "no VM" while the VM was still running.
+- Phone buttons: `.github/workflows/vm.yml` runs only on workflow_dispatch (status, up, stop, down with a really_delete tick box) and never on a push.
+  - It logs in to Google without a stored key, using Workload Identity Federation. `./gcp.sh github` creates the `vm-buttons` service account (compute.admin and serviceAccountUser on this project) and a pool/provider that trusts only this repo's main branch. It prints the repo variables to add (`GCP_PROJECT`, `GCP_SA`, `GCP_WIF_PROVIDER`, `VM_USER`, `VM_TIMEZONE`, `DASHBOARD_DOMAIN`) and the secrets (`DASHBOARD_PASSWORD`, `CONFIG_JSON`).
+  - `VM_USER` makes the runner SSH in as the laptop user (`SSH_USER`/`$AT` in gcp.sh), so it uses the same `~/watcher` on the VM.
+  - Actions logs are public, so `link` never prints the password when `CI` is set.
+  - `down` from Actions doesn't save data, because the runner is thrown away.
+- - `state()` treats only "was not found" as "no VM". Any other gcloud error stops the script. Example: an expired login (`gcloud auth login`) once made `down` report "no VM" while the VM was still running.
 
 ## Secrets and privacy (the repo is public)
 - Never commit these files; they are gitignored:
