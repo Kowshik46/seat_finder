@@ -11,3 +11,4 @@ shots/
 .venv/
 __pycache__/
 dashboard_password
+dashboard_domain

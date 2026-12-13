@@ -84,6 +84,7 @@ To let your laptop sleep, run it on one Google Cloud VM in Mumbai: about $2/day 
 gcloud auth login && gcloud config set project YOUR_PROJECT
 ./gcp.sh up          # create VM + deploy (~3 min); re-run to push code changes
 ./gcp.sh web         # public HTTPS link + password, for your phone
+./gcp.sh domain show.example.com   # or your own address; `up` remembers it and tells you if DNS needs a change
 ./gcp.sh dashboard   # or: private dashboard at localhost:8051 over SSH
 ./gcp.sh status      # running? public link? when does it stop?
 ./gcp.sh logs        # follow the watcher
