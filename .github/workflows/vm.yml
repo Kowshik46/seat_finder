@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "status | up = start + deploy main | stop = pause, keeps everything | domain = check DNS, then HTTPS | down = DELETE (its data is not saved)"
+        description: "status | up = start + deploy main | stop = pause, keeps everything | domain = check DNS, then HTTPS | down = DELETE (settings are saved, seat history is not)"
         type: choice
         options: [status, up, stop, domain, down]
         default: status
@@ -55,6 +55,7 @@ jobs:
         env:
           ACTION: ${{ inputs.action }}
           REALLY_DELETE: ${{ inputs.really_delete }}
+          GH_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}  # down saves the dashboard's settings into the CONFIG_JSON secret
         run: |
           if [ "$ACTION" = down ]; then
             [ "$REALLY_DELETE" = true ] || { echo "Tick 'really_delete' to delete the VM."; exit 1; }

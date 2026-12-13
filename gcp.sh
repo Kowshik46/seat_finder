@@ -235,13 +235,29 @@ Variables tab, New repository variable:
 Secrets tab, New repository secret:
   DASHBOARD_PASSWORD  your dashboard password
   CONFIG_JSON         the whole of config.json (only used when the button creates a brand-new VM)
+  GH_SECRETS_TOKEN    lets "down" save the dashboard's settings into CONFIG_JSON. github.com > Settings >
+                      Developer settings > Fine-grained tokens: only this repo, permission "Secrets: Read and write"
 Then: Actions > vm > Run workflow.
 EOF
+}
+
+save_config_secret() {  # $1 = config file. Keeps the dashboard's settings for the next VM the GitHub "up" button creates
+  if [ -z "${GH_TOKEN:-}" ] && ! { command -v gh >/dev/null && gh auth status >/dev/null 2>&1; }; then
+    [ -z "${CI:-}" ] || { echo "No GH_SECRETS_TOKEN secret, so the settings can't be saved. The VM is kept."; exit 1; }
+    echo "(no gh CLI here, so the CONFIG_JSON GitHub secret wasn't updated. Your local config.json has everything)"; return 0
+  fi
+  # one line: GitHub hides each line of a secret in logs, so a multi-line one would blank out screen names
+  python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$1" | gh secret set CONFIG_JSON ||
+    { echo "Couldn't save the settings to the CONFIG_JSON secret, so the VM is kept."; exit 1; }
+  echo "settings saved to the CONFIG_JSON GitHub secret: the next VM starts with them"
 }
 
 down() {
   local s; s=$(state)
   [ -n "$s" ] || { echo "No VM named $VM in $ZONE. Nothing to delete."; return 0; }
+  if [ "$s" != RUNNING ] && [ -n "${CI:-}" ]; then
+    echo "VM is $s, so its settings can't be saved. Press up first, then down. The VM is kept."; exit 1
+  fi
   [ "$s" = RUNNING ] || echo "VM is $s, so its data can't be copied (./gcp.sh up first if you want it)."
   if [ "${1:-}" != "-y" ]; then
     read -rp "Delete VM $VM and its disk (watcher.db and the VM's config.json are copied here first; your config.json is backed up)? Type yes: " a
@@ -253,6 +269,7 @@ down() {
       { echo "Couldn't copy watcher.db, so the VM is kept."; exit 1; }
     gcloud compute scp "$AT:~/watcher/config.json" "config-$VM.json" --zone "$ZONE" ||
       { echo "Couldn't copy config.json, so the VM is kept."; exit 1; }
+    save_config_secret "config-$VM.json"
     # the dashboard edited the VM's config, so it becomes your local one (the old local one is kept as a backup)
     if [ -f config.json ]; then cp config.json config-before-down.json; fi
     mv "config-$VM.json" config.json

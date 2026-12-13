@@ -101,7 +101,7 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
   - It logs in to Google without a stored key, using Workload Identity Federation. `./gcp.sh github` creates the `vm-buttons` service account (compute.admin and serviceAccountUser on this project) and a pool/provider that trusts only this repo's main branch. It prints the repo variables to add (`GCP_PROJECT`, `GCP_SA`, `GCP_WIF_PROVIDER`, `VM_USER`, `VM_TIMEZONE`, `DASHBOARD_DOMAIN`) and the secrets (`DASHBOARD_PASSWORD`, `CONFIG_JSON`).
   - `VM_USER` makes the runner SSH in as the laptop user (`SSH_USER`/`$AT` in gcp.sh), so it uses the same `~/watcher` on the VM.
   - Actions logs are public, so `link` never prints the password when `CI` is set.
-  - `down` from Actions doesn't save data, because the runner is thrown away.
+  - `down` saves the VM's config.json into the `CONFIG_JSON` secret (`save_config_secret`, via `gh secret set` with the `GH_SECRETS_TOKEN` fine-grained token), so the next VM the up button creates keeps the settings. In CI it refuses to delete if that save fails or the VM is stopped. Seat history from an Actions `down` is still lost, because the runner is thrown away.
 - - `state()` treats only "was not found" as "no VM". Any other gcloud error stops the script. Example: an expired login (`gcloud auth login`) once made `down` report "no VM" while the VM was still running.
 
 ## Secrets and privacy (the repo is public)
