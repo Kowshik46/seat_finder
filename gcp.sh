@@ -141,6 +141,7 @@ domain() {
   # Your own address (needs a domain you control): the VM keeps a fixed IP, ports 80/443 open to it,
   # and Caddy serves the dashboard there with a free HTTPS certificate. Replaces the random ./gcp.sh web link.
   local name=${1:?usage: ./gcp.sh domain show.example.com} region=${ZONE%-*} ip dns
+  [[ $name =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "Not a domain name: $name"; exit 1; }
   echo "$name" > dashboard_domain  # remembered (gitignored), so ./gcp.sh up sets it up every time
   [ "$(state)" = RUNNING ] || { echo "VM isn't running: ./gcp.sh up first."; exit 1; }
   ip=$(gcloud compute instances describe "$VM" --zone "$ZONE" --format='value(networkInterfaces[0].accessConfigs[0].natIP)')

@@ -6,10 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "status | up = start + deploy main | stop = pause, keeps everything | down = DELETE (its data is not saved)"
+        description: "status | up = start + deploy main | stop = pause, keeps everything | domain = check DNS, then HTTPS | down = DELETE (its data is not saved)"
         type: choice
-        options: [status, up, stop, down]
+        options: [status, up, stop, domain, down]
         default: status
+      domain:
+        description: "domain only: a different address than the DASHBOARD_DOMAIN variable (optional)"
+        type: string
+        default: ""
       really_delete:
         description: "down only: tick to really delete the VM"
         type: boolean
@@ -42,7 +46,7 @@ jobs:
         env:
           CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
           PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
-          DOMAIN: ${{ vars.DASHBOARD_DOMAIN }}
+          DOMAIN: ${{ inputs.domain || vars.DASHBOARD_DOMAIN }}
         run: |
           if [ -n "$CONFIG_JSON" ]; then printf '%s\n' "$CONFIG_JSON" > config.json; fi
           if [ -n "$PASSWORD" ]; then printf '%s\n' "$PASSWORD" > dashboard_password; fi
@@ -55,6 +59,9 @@ jobs:
           if [ "$ACTION" = down ]; then
             [ "$REALLY_DELETE" = true ] || { echo "Tick 'really_delete' to delete the VM."; exit 1; }
             ./gcp.sh down -y
+          elif [ "$ACTION" = domain ]; then
+            [ -s dashboard_domain ] || { echo "Set the DASHBOARD_DOMAIN variable, or type a domain."; exit 1; }
+            ./gcp.sh domain "$(cat dashboard_domain)"
           else
             ./gcp.sh "$ACTION"
           fi
