@@ -51,6 +51,9 @@ assert [t["name"] for t in w.expand(cfg)] == ["M - A - 16/12"]
 cfg = {"cinemas": [{"name": "A", "url": "u/"}, {"name": "B", "url": "v/"}],
        "movies": [{"name": "M", "keywords": ["m"], "dates": ["20261216"], "cinemas": ["B"]}, {"name": "N", "keywords": ["n"], "dates": ["20261217"]}]}
 assert [t["name"] for t in w.expand(cfg)] == ["N - A - 17/12", "M - B - 16/12", "N - B - 17/12"]
+# one date can be switched off at one cinema
+cfg["movies"] = [{"name": "M", "keywords": ["m"], "dates": ["20261216", "20261217"], "skip": {"A": ["20261216"]}}]
+assert [t["name"] for t in w.expand(cfg)] == ["M - A - 17/12", "M - B - 16/12", "M - B - 17/12"]
 # old seat checks and log lines are cleaned up, alerts and recent rows stay
 w.DB = __import__("sqlite3").connect(":memory:", isolation_level=None)
 w.DB.executescript("CREATE TABLE seats (ts TEXT, name TEXT, url TEXT, status TEXT, free INT, good INT);"
@@ -68,6 +71,15 @@ d.apply_settings(c, s)
 assert c["seat_defaults"] == {"together": 3, "back_fraction": 0.7, "middle_fraction": 0.5} and c["interval_seconds"] == [12, 25]
 assert c["parallel_seat_checks"] == 6 and c["keep_days"] == 3 and c["notify"] == {"ntfy_topic": "new-topic", "email": {"user": "keep"}}
 assert d.settings(c) == s
+# saving keeps switched-off cells, and drops unknown cinemas and dates
+import json, tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    d.CONFIG = tmp + "/config.json"
+    open(d.CONFIG, "w").write("{}")
+    d.save_tracking({"cinemas": [{"name": "A", "url": "https://in.bookmyshow.com/cinemas/c/s/buytickets/AB/"}],
+                     "movies": [{"name": "M", "keywords": [], "dates": ["20261216"],
+                                 "skip": {"A": ["20261216", "20261230"], "Gone": ["20261216"]}}]})
+    assert json.load(open(d.CONFIG))["movies"][0]["skip"] == {"A": ["20261216"]}
 for bad in ({"together": 0}, {"back": 101}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"}):
     try:
         d.apply_settings({}, {**s, **bad})

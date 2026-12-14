@@ -412,6 +412,8 @@ def expand(cfg):
             if m.get("cinemas") is not None and c["name"] not in m["cinemas"]:  # movie limited to some cinemas
                 continue
             for d in m["dates"]:
+                if d in m.get("skip", {}).get(c["name"], []):  # this date switched off at this cinema
+                    continue
                 out.append({
                     "name": f"{m['name']} - {c['name']} - {d[6:]}/{d[4:6]}",
                     "url": c["url"] + d,

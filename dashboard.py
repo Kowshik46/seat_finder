@@ -163,6 +163,10 @@ def save_tracking(body):
         if m.get("cinemas") is not None:  # watched only at these cinemas (no key = every cinema)
             names = {c["name"] for c in cinemas}
             movie["cinemas"] = [n for n in _strs(m["cinemas"]) if n in names]
+        skip = {n: [d for d in _dates(v) if d in movie["dates"]] for n, v in m.get("skip", {}).items()
+                if n in {c["name"] for c in cinemas}}  # dates switched off at one cinema
+        if any(skip.values()):
+            movie["skip"] = {n: v for n, v in skip.items() if v}
         movies.append(movie)
     for kind, items in (("cinemas", cinemas), ("movies", movies)):
         if len({x["name"] for x in items}) < len(items):
@@ -344,12 +348,14 @@ i.t-good{background:var(--good)}i.t-open{background:var(--fg2)}i.t-sold{backgrou
 .trow .name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trow .name small{font-weight:400;color:var(--mute);margin-left:8px}
 .trow.off .name{color:var(--mute)}
-.trow .extra{grid-column:2/4;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.trow .extra{grid-column:2/4;overflow-x:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .trow .acts{display:flex;gap:2px}
 .chip{display:inline-flex;align-items:center;gap:2px;height:24px;padding:0 2px 0 8px;border-radius:6px;background:var(--raised);font-size:12px;font-variant-numeric:tabular-nums}
 .chip button.icon{width:20px;height:20px}
-.cins{display:flex;flex-wrap:wrap;gap:4px;width:100%}
-button.cin{height:24px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:400;color:var(--mute);background:transparent;border:1px dashed var(--line2)}
+.grid{width:100%;border-collapse:collapse;font-size:12px}
+.grid th{font-weight:400;text-align:left;padding:2px 4px 2px 0}
+.grid td{padding:2px 4px 2px 0}
+button.cin{height:24px;width:100%;justify-content:center;padding:0 8px;border-radius:6px;font-size:12px;font-weight:400;color:var(--mute);background:transparent;border:1px dashed var(--line2)}
 button.cin[aria-pressed=true]{color:var(--fg);background:var(--raised);border:1px solid var(--line2)}
 input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radius:6px}
 .adder{margin-top:12px}
@@ -471,8 +477,9 @@ async function refresh() {
   renderService(data.service);
   renderTracking(data.tracking);
   const on = new Set();  // only shows of movies and cinemas that are switched on
-  for (const m of cfg.movies) for (const c of cfg.cinemas) if (m.enabled !== false && c.enabled !== false && atCinema(m, c)) on.add(m.name + " - " + c.name);
-  const shows = data.shows.filter(s => on.has(s.name.split(" - ").slice(0, 2).join(" - ")));
+  for (const m of cfg.movies) for (const c of cfg.cinemas) for (const d of m.dates)
+    if (m.enabled !== false && c.enabled !== false && isOn(m, c, d)) on.add(`${m.name} - ${c.name} - ${d.slice(6)}/${d.slice(4, 6)}`);
+  const shows = data.shows.filter(s => { const [m, c, rest = ""] = s.name.split(" - "); return on.has(`${m} - ${c} - ${rest.slice(0, 5)}`); });
   // shows the watcher stopped seeing (taken off BookMyShow, or moved screen) for 10+ min while it kept running
   const lastRound = data.service.last_round ? tsDate(data.service.last_round) : null;
   for (const s of shows) s.gone = lastRound && (lastRound - tsDate(s.ts)) / 1000 > 600;
@@ -592,12 +599,30 @@ function renderLogs() {
 
 /* ---------- tracking ---------- */
 const atCinema = (m, c) => !m.cinemas || m.cinemas.includes(c.name);
+const isOn = (m, c, d) => atCinema(m, c) && !m.skip?.[c.name]?.includes(d);
 function toggleCinema(m, c) {
   const names = cfg.cinemas.map(x => x.name);
   const now = (m.cinemas || names).filter(n => names.includes(n));
   const next = now.includes(c.name) ? now.filter(n => n !== c.name) : [...now, c.name];
   if (next.length === names.length) delete m.cinemas; else m.cinemas = next;  // all ticked = every cinema, incl. ones added later
+}
+function toggleCell(m, c, d) {
+  const off = m.dates.filter(x => isOn(m, c, x) === (x === d));  // the dates that are off after this click
+  const none = off.length === m.dates.length;
+  if (none === atCinema(m, c)) toggleCinema(m, c);
+  m.skip = {...m.skip, [c.name]: none ? [] : off};
   save();
+}
+// cinemas down the side, dates across the top: one button per movie + cinema + date
+function grid(m, cinemas) {
+  return h("table", {class: "grid"},
+    h("tr", {}, h("td"), m.dates.map(d => h("th", {scope: "col"}, h("span", {class: "chip"}, prettyYmd(d),
+      button("x", "Remove " + prettyYmd(d), () => { m.dates = m.dates.filter(x => x !== d); save(); }))))),
+    cinemas.map(c => h("tr", {}, h("th", {scope: "row"}, c.name), m.dates.map(d => {
+      const on = isOn(m, c, d), label = `${on ? "Watching" : "Not watching"} ${m.name} at ${c.name} on ${prettyYmd(d)}`;
+      return h("td", {}, h("button", {type: "button", class: "cin", "aria-pressed": String(on), "aria-label": label, title: label,
+        onclick: () => toggleCell(m, c, d)}, on ? "On" : "Off"));
+    }))));
 }
 const split = v => v.split(",").map(x => x.trim()).filter(Boolean);
 function renderTracking(t) {
@@ -610,11 +635,7 @@ function renderTracking(t) {
       onchange: e => { const d = toYmd(e.target.value); if (d && !m.dates.includes(d)) { m.dates = [...m.dates, d].sort(); save(); } }});
     mv.append(trow(m, h("span", {title: "Matches: " + m.keywords.join(", ")}, m.name),
       [button("trash", "Stop tracking " + m.name, () => confirm(`Stop tracking ${m.name}?`) && (t.movies.splice(i, 1), save()))],
-      [...m.dates.map(d => h("span", {class: "chip"}, prettyYmd(d),
-         button("x", "Remove " + prettyYmd(d), () => { m.dates = m.dates.filter(x => x !== d); save(); }))), pick,
-       h("div", {class: "cins", role: "group", "aria-label": "Cinemas for " + m.name},
-         t.cinemas.map(c => h("button", {type: "button", class: "cin", "aria-pressed": String(atCinema(m, c)),
-           title: (atCinema(m, c) ? "Watching " : "Not watching ") + m.name + " at " + c.name, onclick: () => toggleCinema(m, c)}, c.name)))]));
+      [m.dates.length ? grid(m, t.cinemas) : h("p", {class: "hint"}, "Add a date to start watching"), pick]));
   });
   const cn = $("#cinemas"); cn.textContent = "";
   if (!t.cinemas.length) cn.append(h("p", {class: "hint"}, "No cinemas yet"));

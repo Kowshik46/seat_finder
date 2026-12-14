@@ -60,7 +60,8 @@ Easiest: start with the example config and use **Add cinema** / **Add movie** on
     "name": "Dune 3",
     "keywords": ["Dune: Part Three"],    // matched against the title on BookMyShow
     "dates": ["20261216"],               // YYYYMMDD
-    "cinemas": ["Prasads"]               // optional; leave out = every cinema
+    "cinemas": ["Prasads"],              // optional; leave out = every cinema
+    "skip": {"Prasads": []}              // optional; dates to skip at one cinema, e.g. ["20261216"]
   }],
   "notify": { "ntfy_topic": "seats-7f3k9q2x" }
 }
@@ -75,6 +76,8 @@ Easiest: start with the example config and use **Add cinema** / **Add movie** on
 | `parallel_seat_checks` | `4` | Seat maps opened at once |
 | `keep_days` | `7` | Seat checks and log lines older than this are deleted (alerts are kept). About 0.5 MB per show per day otherwise |
 | `notify.callmebot_whatsapp`, `notify.email` | off | Extra alert channels besides ntfy |
+
+**Pick exactly what to watch:** under each movie on the dashboard is a grid of cinemas and dates. Each button turns one cinema on one date on or off.
 
 **Cinema link:** open the cinema on BookMyShow (the page listing all its showtimes) and copy the address bar. A date at the end is fine.
 
