@@ -361,7 +361,6 @@ i.t-good{background:var(--good)}i.t-open{background:var(--fg2)}i.t-sold{backgrou
 .tk-stub{position:relative;border-left:1px dashed var(--line2);padding:16px 12px 12px 16px;display:flex;flex-direction:column;gap:2px}
 .tk-stub::before,.tk-stub::after{content:"";position:absolute;left:-7px;width:12px;height:12px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
 .tk-stub::before{top:-7px}.tk-stub::after{bottom:-7px}
-.gone .tk-time,.gone .tk-place{color:var(--fg2)}.gone{background:transparent}
 .tk-status{font-weight:600}.good .tk-status{color:var(--good)}.sold .tk-status{color:var(--bad)}.other .tk-status{color:var(--mute)}
 .tk-detail{font-size:12px;line-height:16px;color:var(--fg2)}
 .tk-since{margin-top:auto;padding-top:8px;font:12px/16px var(--mono);color:var(--mute)}
@@ -511,11 +510,11 @@ async function refresh() {
   const on = new Set();  // only shows of movies and cinemas that are switched on
   for (const m of cfg.movies) for (const c of cfg.cinemas) for (const d of m.dates)
     if (m.enabled !== false && c.enabled !== false && isOn(m, c, d)) on.add(`${m.name} - ${c.name} - ${d.slice(6)}/${d.slice(4, 6)}`);
-  const shows = data.shows.filter(s => { const [m, c, rest = ""] = s.name.split(" - "); return on.has(`${m} - ${c} - ${rest.slice(0, 5)}`); });
-  // shows the watcher stopped seeing (taken off BookMyShow, or moved screen) for 10+ min while it kept running
+  // shows the watcher stopped seeing (off BookMyShow, moved screen, or outside a cinema's time window) for 10+ min while it kept running are dropped
   const lastRound = data.service.last_round ? tsDate(data.service.last_round) : null;
-  for (const s of shows) s.gone = lastRound && (lastRound - tsDate(s.ts)) / 1000 > 600;
-  const live = shows.filter(s => !s.gone);
+  const live = data.shows.filter(s => { const [m, c, rest = ""] = s.name.split(" - ");
+    return on.has(`${m} - ${c} - ${rest.slice(0, 5)}`) && !(lastRound && (lastRound - tsDate(s.ts)) / 1000 > 600); });
+  const shows = live;
   const good = live.filter(s => s.good > 0).length;
   $("#st-good .n").textContent = good; $("#st-good").classList.toggle("on", good > 0);
   $("#st-shows").textContent = live.length;
@@ -563,7 +562,6 @@ function detailText(s) {
   return "";
 }
 function ticket(s) {
-  if (s.gone) return goneTicket(s);
   const k = kind(s.status);
   const fresh = s.prev_status && (Date.now() - tsDate(s.changed)) / 1000 < 900;
   const was = s.prev_status ? (s.prev_status === s.status ? `${s.prev_free ?? "–"} free` : statusText({status: s.prev_status, free: s.prev_free, good: s.prev_good}).toLowerCase()) : null;
@@ -580,12 +578,6 @@ function ticket(s) {
       h("div", {class: "tk-detail"}, detailText(s)),
       s.changed && h("div", {class: "tk-since"}, h("div", {}, "since " + s.changed.slice(11, 16)), h("div", {}, was ? "was " + was : "first seen"))));
 }
-function goneTicket(s) {
-  return h("a", {class: "ticket other gone", href: s.url, target: "_blank", rel: "noopener", title: `${s.name}\nNot on BookMyShow any more (or moved to another screen). Last seen ${s.ts}`},
-    h("div", {class: "tk-main"}, h("div", {class: "tk-time"}, s.t, h("small", {}, s.ap)), h("div", {class: "tk-place"}, s.cinema), h("div", {class: "tk-screen"}, s.label)),
-    h("div", {class: "tk-stub"}, h("div", {class: "tk-status"}, "Not listed"), h("div", {class: "tk-detail"}, "removed or moved screen"),
-      h("div", {class: "tk-since"}, h("div", {}, "last seen"), h("div", {}, s.ts.slice(5, 16).replace("-", "/")))));
-}
 function renderShows(shows) {
   const box = $("#shows"); box.textContent = "";
   if (!shows.length) return box.append(h("div", {class: "empty"}, "No shows found yet. They appear here as soon as BookMyShow lists them at your cinemas, on your screens and dates."));
@@ -595,10 +587,10 @@ function renderShows(shows) {
   for (const g of Object.keys(groups).sort((a, b) => sortKey(a).localeCompare(sortKey(b)))) {
     const [movie, dm] = g.split("|"), list = groups[g];
     const ymd = (cfg.movies.find(m => m.name === movie)?.dates || []).find(d => d.slice(6) + "/" + d.slice(4, 6) === dm);
-    const good = list.filter(s => s.good > 0 && !s.gone).length, gone = list.filter(s => s.gone).length;
-    list.sort((a, b) => a.gone - b.gone || (b.good > 0) - (a.good > 0) || a.mins - b.mins || a.cinema.localeCompare(b.cinema));
+    const good = list.filter(s => s.good > 0).length;
+    list.sort((a, b) => (b.good > 0) - (a.good > 0) || a.mins - b.mins || a.cinema.localeCompare(b.cinema));
     box.append(h("div", {class: "group"},
-      h("h3", {}, `${movie} · ${ymd ? prettyYmd(ymd) : dm}`, h("span", {}, `${list.length - gone} shows${good ? ` · ${good} with good seats` : ""}${gone ? ` · ${gone} no longer listed` : ""}`)),
+      h("h3", {}, `${movie} · ${ymd ? prettyYmd(ymd) : dm}`, h("span", {}, `${list.length} shows${good ? ` · ${good} with good seats` : ""}`)),
       h("div", {class: "tickets"}, list.map(ticket))));
   }
 }
