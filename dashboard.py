@@ -674,7 +674,7 @@ function renderTracking(t) {
       save();
     };
     t0.onchange = t1.onchange = setTimes;
-    const times = h("span", {class: "times", title: "Only shows that start in this window. Empty = any time. Midnight premiere? Try 00:00 to 02:00"}, "Shows from", t0, "to", t1);
+    const times = h("span", {class: "times", title: "Only shows that start in this window. Empty = any time. Midnight premiere? Try 00:00 to 02:00. With a window, every screen counts, not just the ones above"}, "Shows from", t0, "to", t1);
     const open = h("a", {class: "ico-link", href: c.url + (t.movies[0]?.dates[0] || ""), target: "_blank", rel: "noopener", title: "Open on BookMyShow", "aria-label": "Open " + c.name + " on BookMyShow"}, icon("link"));
     open.style.cssText = "display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;color:var(--mute);border-radius:8px";
     cn.append(trow(c, h("span", {}, c.name),

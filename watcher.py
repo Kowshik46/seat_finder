@@ -155,7 +155,8 @@ def in_window(show_time, times):
 
 def find_shows(state, keywords, screens, date, times=None):
     """Shows on `date` whose EventName matches a keyword, whose screen label/name matches `screens` (any if empty)
-    and whose start time is inside the `times` window (any if empty)."""
+    and whose start time is inside the `times` window (any if empty). With a window, `screens` is ignored: a midnight
+    premiere is often on several screens at once, and you want all of them."""
     out = {}
     for ev in _walk(state):
         if "EventCode" not in ev or not isinstance(ev.get("ShowTimes"), list):
@@ -164,8 +165,8 @@ def find_shows(state, keywords, screens, date, times=None):
             continue
         for st in ev["ShowTimes"]:
             label = f"{st.get('Attributes', '')} {st.get('ScreenName', '')}"
-            if st.get("ShowDateCode", date) != date or screens and not any(x.lower() in label.lower() for x in screens) \
-                    or not in_window(st.get("ShowTime", ""), times):
+            if st.get("ShowDateCode", date) != date or screens and not times and not any(x.lower() in label.lower() for x in screens) \
+                    or not in_window(st.get("ShowTime", ""), times):  # a time window (premiere) means every screen
                 continue
             out[st["SessionId"]] = {"code": ev["EventCode"], "sid": st["SessionId"], "time": st.get("ShowTime", ""),
                                     "label": st.get("Attributes") or st.get("ScreenName", ""), "date": date}

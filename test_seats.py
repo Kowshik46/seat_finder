@@ -27,6 +27,13 @@ assert w.find_shows(state, ["Dune: Part Three"], ["HDR"], "20261216")[0]["sid"] 
 assert w.find_shows(state, ["Dune: Part Three"], ["PCX"], "20261217") == []   # wrong date
 late = w.find_shows(state, ["Dune: Part Three"], ["PCX", "Barco"], "20261216", {"from": "20:00", "to": "21:00"})  # a cinema's time window
 assert [s["time"] for s in late] == ["08:50 PM", "08:55 PM"]
+def sh(sid, t, attr, screen):
+    return {"SessionId": sid, "ShowTime": t, "Attributes": attr, "ScreenName": screen, "ShowDateCode": "20261217"}
+midnight = {"EventName": "Doomsday", "EventCode": "ET1", "ShowTimes": [  # Prasads: four 12:05 AM shows on four screens, only one says Barco
+    sh("1", "12:05 AM", "", "SCREEN 2"), sh("2", "12:05 AM", "Infinity Vision 3D/BARCO 4K LASER", "SCREEN 3"),
+    sh("3", "12:05 AM", "Infinity Vision 3D", "SCREEN 1"), sh("4", "12:05 AM", "", "SCREEN 5"), sh("5", "08:00 AM", "PCX", "SCREEN 6")]}
+assert [s["sid"] for s in w.find_shows(midnight, ["Doomsday"], ["Barco"], "20261217")] == ["2"]
+assert sorted(s["sid"] for s in w.find_shows(midnight, ["Doomsday"], ["Barco"], "20261217", {"from": "00:00", "to": "02:00"})) == ["1", "2", "3", "4"]
 assert w.in_window("12:55 AM", {"from": "00:00", "to": "02:00"}) and not w.in_window("12:55 PM", {"from": "00:00", "to": "02:00"})
 assert w.in_window("01:00 AM", {"from": "22:00", "to": "02:00"}) and w.in_window("11:30 PM", {"from": "22:00", "to": "02:00"}) and not w.in_window("03:00 AM", {"from": "22:00", "to": "02:00"})
 assert w.in_window("whenever", {"from": "00:00", "to": "01:00"}) and w.in_window("06:00 PM", None)
