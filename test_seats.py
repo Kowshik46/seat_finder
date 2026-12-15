@@ -25,6 +25,11 @@ assert [(s["time"], s["label"]) for s in dune] == [
     ("05:45 PM", "PCX Screen"), ("08:50 PM", "PCX Screen"), ("06:00 PM", "PCX HDR by BARCO"), ("08:55 PM", "PCX HDR by BARCO")]
 assert w.find_shows(state, ["Dune: Part Three"], ["HDR"], "20261216")[0]["sid"] == "259228"
 assert w.find_shows(state, ["Dune: Part Three"], ["PCX"], "20261217") == []   # wrong date
+late = w.find_shows(state, ["Dune: Part Three"], ["PCX", "Barco"], "20261216", {"from": "20:00", "to": "21:00"})  # a cinema's time window
+assert [s["time"] for s in late] == ["08:50 PM", "08:55 PM"]
+assert w.in_window("12:55 AM", {"from": "00:00", "to": "02:00"}) and not w.in_window("12:55 PM", {"from": "00:00", "to": "02:00"})
+assert w.in_window("01:00 AM", {"from": "22:00", "to": "02:00"}) and w.in_window("11:30 PM", {"from": "22:00", "to": "02:00"}) and not w.in_window("03:00 AM", {"from": "22:00", "to": "02:00"})
+assert w.in_window("whenever", {"from": "00:00", "to": "01:00"}) and w.in_window("06:00 PM", None)
 url = "https://in.bookmyshow.com/cinemas/hyderabad/prasads-multiplex-hyderabad/buytickets/PRHN/20261216"
 assert w.seat_url(url, dune[2]) == "https://in.bookmyshow.com/movies/hyderabad/seat-layout/ET00526390/PRHN/259228/20261216"
 # what the dashboard's "Add cinema" lookup shows
@@ -97,4 +102,20 @@ d.apply_settings(cfg, {**s, "gv_code": "ABC123XYZ", "email": "a@b.co", "phone": 
 assert cfg["booking"] == {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "7095221880"}
 d.apply_settings(cfg, {**s, "gv_code": ""})  # empty code = alerts only, no contact needed
 assert not cfg["booking"]["gv_code"]
+for bad in ({"from": "00:00"}, {"from": "25:00", "to": "01:00"}, {"from": "0:00", "to": "1:00"}, "late"):
+    try:
+        d._times(bad)
+        raise AssertionError(f"accepted {bad}")
+    except ValueError:
+        pass
+assert d._times({"from": "00:00", "to": "02:00"}) == {"from": "00:00", "to": "02:00"} and d._times(None) is None
+with tempfile.TemporaryDirectory() as tmp:  # times survive a save, and no window means no key
+    d.CONFIG = f"{tmp}/c.json"
+    open(d.CONFIG, "w").write("{}")
+    mv = [{"name": "M", "keywords": [], "dates": ["20261217"]}]
+    d.save_tracking({"cinemas": [{"name": "A", "url": "https://in.bookmyshow.com/cinemas/c/s/buytickets/AB/", "times": {"from": "00:00", "to": "02:00"}},
+                                 {"name": "B", "url": "https://in.bookmyshow.com/cinemas/c/s/buytickets/CD/"}], "movies": mv})
+    saved = json.load(open(d.CONFIG))["cinemas"]
+    assert saved[0]["times"] == {"from": "00:00", "to": "02:00"} and "times" not in saved[1]
+    assert [t["times"] for t in w.expand({**json.load(open(d.CONFIG))})] == [{"from": "00:00", "to": "02:00"}, None]
 print("ok")

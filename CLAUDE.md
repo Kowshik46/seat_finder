@@ -54,6 +54,7 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
 ### Each round
 - The watcher re-reads `config.json` every round when its modification time changes. Edits from the dashboard apply without a restart, and tabs for removed cinemas or dates are closed.
 - The first round loads one page alone to warm up the profile, then loads pages in parallel (`parallel_seat_checks`).
+- A cinema's optional `times` (`{from, to}`, 24 h, may cross midnight) is applied in `find_shows` via `in_window`: only shows starting in the window are watched. Unknown time formats pass the filter.
 - `expand(cfg)` turns the config into (cinema, movie, date) checks. It skips entries with `enabled: false`, and skips a cinema that isn't in a movie's `cinemas` list when that list exists. No list means all cinemas. A movie's `skip` (`{cinema: [dates]}`) switches single dates off at one cinema; the dashboard's grid edits both.
 
 ### Auto-booking

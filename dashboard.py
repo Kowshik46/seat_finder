@@ -154,6 +154,15 @@ def _dates(v):
     return d
 
 
+def _times(v):
+    """A cinema's show-time window: {"from": "HH:MM", "to": "HH:MM"} or nothing (any time)."""
+    if not v:
+        return None
+    if not (isinstance(v, dict) and all(isinstance(v.get(k), str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v[k]) for k in ("from", "to"))):
+        raise ValueError("show times need a from and a to, like 00:00 and 02:00")
+    return {"from": v["from"], "to": v["to"]}
+
+
 def save_tracking(body):
     """Validate the cinemas/movies sent by the page and write them into config.json (other settings untouched)."""
     cinemas = []
@@ -161,7 +170,7 @@ def save_tracking(body):
         if not c["name"].strip():
             raise ValueError("a cinema needs a name")
         cinemas.append({"name": c["name"].strip(), "url": cinema_url(c["url"]), "screens": _strs(c.get("screens", [])),
-                        "enabled": c.get("enabled") is not False})
+                        "enabled": c.get("enabled") is not False, **({"times": t} if (t := _times(c.get("times"))) else {})})
     movies = []
     for m in body["movies"]:
         if not m["name"].strip():
@@ -299,7 +308,7 @@ button.primary{background:var(--accent);border-color:transparent;color:var(--on-
 button.primary:hover{background:color-mix(in srgb,var(--accent) 86%,var(--fg))}
 button.icon{width:28px;height:28px;padding:0;justify-content:center;border-color:transparent;background:transparent;color:var(--mute)}
 button.icon:hover{background:var(--raised);color:var(--fg)}
-input[type=text],input[type=password],input[type=url],input[type=date],input[type=search],input[type=number]{font:inherit;height:32px;padding:0 10px;border-radius:8px;
+input[type=text],input[type=password],input[type=time],input[type=url],input[type=date],input[type=search],input[type=number]{font:inherit;height:32px;padding:0 10px;border-radius:8px;
   border:1px solid var(--line2);background:var(--bg);color:var(--fg);width:100%;min-width:0}
 input::placeholder{color:var(--mute)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -399,6 +408,7 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
 .field input[type=number]{width:72px;text-align:right;font-variant-numeric:tabular-nums}
 .field input[type=text],.field input[type=password]{width:180px}
 .field>button{justify-self:start}
+.times{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:12px;margin-top:6px}.times input{width:104px}
 .field .hint{grid-column:1/-1}
 .err{color:var(--bad);font-size:13px;margin:0}
 .working{display:flex;gap:8px;align-items:center;color:var(--fg2);font-size:13px}
@@ -664,11 +674,20 @@ function renderTracking(t) {
   t.cinemas.forEach((c, i) => {
     const scr = h("input", {type: "text", value: (c.screens || []).join(", "), placeholder: "Every screen", "aria-label": "Screens at " + c.name,
       title: "Words to match in the screen name, comma separated", onchange: e => { c.screens = split(e.target.value); save(); }});
+    const tin = k => h("input", {type: "time", value: c.times?.[k] || "", "aria-label": `Show ${k} time at ${c.name}`});
+    const [t0, t1] = [tin("from"), tin("to")];
+    const setTimes = () => {
+      if (!t0.value !== !t1.value) return;  // wait until both are filled, or both emptied
+      if (t0.value) c.times = {from: t0.value, to: t1.value}; else delete c.times;
+      save();
+    };
+    t0.onchange = t1.onchange = setTimes;
+    const times = h("span", {class: "times", title: "Only shows that start in this window. Empty = any time. Midnight premiere? Try 00:00 to 02:00"}, "Shows from", t0, "to", t1);
     const open = h("a", {class: "ico-link", href: c.url + (t.movies[0]?.dates[0] || ""), target: "_blank", rel: "noopener", title: "Open on BookMyShow", "aria-label": "Open " + c.name + " on BookMyShow"}, icon("link"));
     open.style.cssText = "display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;color:var(--mute);border-radius:8px";
     cn.append(trow(c, h("span", {}, c.name),
       [open, button("trash", "Stop tracking " + c.name, () => confirm(`Stop tracking ${c.name}?`) && (t.cinemas.splice(i, 1), save()))],
-      [scr]));
+      [scr, times]));
   });
   renderSettings(t.settings);
 }

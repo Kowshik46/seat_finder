@@ -138,8 +138,24 @@ def _walk(o):
             yield from _walk(v)
 
 
-def find_shows(state, keywords, screens, date):
-    """Shows on `date` whose EventName matches a keyword and whose screen label/name matches `screens` (any if empty)."""
+def in_window(show_time, times):
+    """Does a show time like "12:55 AM" start inside times = {"from": "HH:MM", "to": "HH:MM"} (24 h)? No window = any time.
+    A window can cross midnight: 22:00 to 02:00 covers 11 PM and 1 AM."""
+    if not times:
+        return True
+    try:
+        t = datetime.strptime(show_time.strip().upper(), "%I:%M %p")
+    except ValueError:
+        return True  # a time format we don't know: better an extra show than a missed one
+    m = t.hour * 60 + t.minute
+    (h0, m0), (h1, m1) = (map(int, times[k].split(":")) for k in ("from", "to"))
+    a, b = h0 * 60 + m0, h1 * 60 + m1
+    return a <= m <= b if a <= b else m >= a or m <= b
+
+
+def find_shows(state, keywords, screens, date, times=None):
+    """Shows on `date` whose EventName matches a keyword, whose screen label/name matches `screens` (any if empty)
+    and whose start time is inside the `times` window (any if empty)."""
     out = {}
     for ev in _walk(state):
         if "EventCode" not in ev or not isinstance(ev.get("ShowTimes"), list):
@@ -148,7 +164,8 @@ def find_shows(state, keywords, screens, date):
             continue
         for st in ev["ShowTimes"]:
             label = f"{st.get('Attributes', '')} {st.get('ScreenName', '')}"
-            if st.get("ShowDateCode", date) != date or screens and not any(x.lower() in label.lower() for x in screens):
+            if st.get("ShowDateCode", date) != date or screens and not any(x.lower() in label.lower() for x in screens) \
+                    or not in_window(st.get("ShowTime", ""), times):
                 continue
             out[st["SessionId"]] = {"code": ev["EventCode"], "sid": st["SessionId"], "time": st.get("ShowTime", ""),
                                     "label": st.get("Attributes") or st.get("ScreenName", ""), "date": date}
@@ -464,7 +481,7 @@ async def lookup_movie(new_tab, job):
         for name, n in page_summary(st, d)["movies"].items():
             ev = found.setdefault(name, {"name": name, "match": all(w in _words(name) for w in q), "at": {}, "on_screens": 0})
             ev["at"][c["name"]] = ev["at"].get(c["name"], 0) + n
-            ev["on_screens"] += len(find_shows(st, [name], c.get("screens"), d))
+            ev["on_screens"] += len(find_shows(st, [name], c.get("screens"), d, c.get("times")))
     events = sorted(found.values(), key=lambda e: (not e["match"], -sum(e["at"].values())))
     return {"query": job["query"], "dates": job["dates"], "events": events, "failed": sorted(set(failed))}
 
@@ -510,7 +527,7 @@ def expand(cfg):
                     "name": f"{m['name']} - {c['name']} - {d[6:]}/{d[4:6]}",
                     "url": c["url"] + d,
                     "keywords": m["keywords"],
-                    "screens": c.get("screens"),
+                    "screens": c.get("screens"), "times": c.get("times"),
                     "date": d, "movie": m["name"], "cinema": c["name"],
                 })
     return out
@@ -585,7 +602,7 @@ async def main():
                 st = states[t["url"]]
                 if st == "BLOCKED":
                     continue
-                shows = find_shows(st, t["keywords"], t.get("screens"), t["date"]) if st else []
+                shows = find_shows(st, t["keywords"], t.get("screens"), t["date"], t.get("times")) if st else []
                 if not shows:
                     log(f"{t['name']}: no matching shows yet")
                 for sh in shows:
