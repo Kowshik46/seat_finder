@@ -11,6 +11,10 @@ wd, ht = map(int, open("test_data/seat_canvas.size").read().split())
 rows = w.find_seats(gzip.open("test_data/seat_canvas.rgba.gz").read(), wd, ht)
 assert [len(r) for r in rows] == [30] + [28] * 12 + [24], [len(r) for r in rows]
 assert [sum(a for _, a in r) for r in rows] == [0] * 12 + [4, 12]
+ys = []
+assert len(w.find_seats(gzip.open("test_data/seat_canvas.rgba.gz").read(), wd, ht, ys)) == len(ys) == 14
+pts = w.seat_points(rows, ys, (1, 3, 5), {"x": 10, "y": 20, "width": wd / 2, "height": ht / 2}, (wd, ht))  # booking: where to click
+assert len(pts) == 3 and len({y for _, y in pts}) == 1 and pts[0][0] == 10 + rows[0][5][0] / 2 and pts[0][0] < pts[1][0] < pts[2][0]
 assert w.good_blocks(rows) == []                                     # nothing good in back 60% / middle
 assert len(w.good_blocks(rows, back_fraction=1, middle_fraction=1)) > 0
 
@@ -80,10 +84,17 @@ with tempfile.TemporaryDirectory() as tmp:
                      "movies": [{"name": "M", "keywords": [], "dates": ["20261216"],
                                  "skip": {"A": ["20261216", "20261230"], "Gone": ["20261216"]}}]})
     assert json.load(open(d.CONFIG))["movies"][0]["skip"] == {"A": ["20261216"]}
-for bad in ({"together": 0}, {"back": 101}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"}):
+for bad in ({"together": 0}, {"back": 101}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"},
+            {"gv_code": "ABC123XYZ"}, {"gv_code": "bad code!", "email": "a@b.co", "phone": "7095221880"},
+            {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "123"}):  # a voucher needs email + 10 digit phone
     try:
         d.apply_settings({}, {**s, **bad})
         raise AssertionError(f"accepted {bad}")
     except ValueError:
         pass
+cfg = {}
+d.apply_settings(cfg, {**s, "gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "7095221880"})
+assert cfg["booking"] == {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "7095221880"}
+d.apply_settings(cfg, {**s, "gv_code": ""})  # empty code = alerts only, no contact needed
+assert not cfg["booking"]["gv_code"]
 print("ok")

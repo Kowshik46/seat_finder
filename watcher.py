@@ -185,8 +185,10 @@ async def load_state(page, url):
 # ---------------- seat check ----------------
 # BMS draws the seat map on a <canvas>; read its pixels. Screen is at the bottom, so top rows = back.
 CANVAS_JS = """() => {
-  const cs = [...document.querySelectorAll('canvas')].filter(c => c.width > 300);
+  let cs = [...document.querySelectorAll('canvas')].filter(c => c.width > 300);
   if (!cs.length) return null;
+  const big = Math.max(...cs.map(c => c.width));
+  cs = cs.filter(c => c.width > big / 2);  // the little minimap that shows after "Select Seats" isn't the seat map
   const w = Math.max(...cs.map(c => c.width)), h = Math.max(...cs.map(c => c.height));
   const o = document.createElement('canvas'); o.width = w; o.height = h;
   const g = o.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
@@ -218,8 +220,9 @@ def _runs(counts, min_count):
     return out
 
 
-def find_seats(rgb, w, h):
-    """rgb: bytes, 3 or 4 bytes/pixel. Returns rows (back to front) of [(x_center, available)]."""
+def find_seats(rgb, w, h, ys=None):
+    """rgb: bytes, 3 or 4 bytes/pixel. Returns rows (back to front) of [(x_center, available)].
+    If `ys` is a list, each row's vertical centre is appended to it (used to click seats)."""
     step = len(rgb) // (w * h)
     cls = [_cls(rgb[i], rgb[i + 1], rgb[i + 2]) for i in range(0, w * h * step, step)]
     rows_y = _runs([sum(1 for v in cls[y * w:(y + 1) * w] if v) for y in range(h)], 3)
@@ -234,6 +237,8 @@ def find_seats(rgb, w, h):
         if seats:
             med_w = sorted(s[2] for s in seats)[len(seats) // 2]
             rows.append([(x, av) for x, av, sw in seats if sw >= med_w * 0.5])
+            if ys is not None:
+                ys.append((a + b) / 2)
     return rows
 
 
@@ -310,7 +315,94 @@ async def check_seats(page, sw, state, first):
         where = ", ".join(sorted({f"row {r} from back" for r, _, _ in new}))
         await page.screenshot(path=str(SHOTS / f"seats_{int(time.time())}.png"))
         notify(f"Good seats: {sw['name']}", f"{len(new)} new block(s) of {sw.get('together', 2)} together: {where}", url)
+        await book(page, sw, sw.get("together", 2))  # does nothing unless a gift voucher is set up in the dashboard
     state["seen"] = set(blocks)
+
+
+# ---------------- booking (guest checkout + gift voucher) ----------------
+BOOK_LOCK = asyncio.Lock()  # one booking at a time: a voucher can only be spent once
+
+
+def seat_points(rows, ys, block, rect, size):
+    """Page (x, y) to click for each seat of a good block. rect = canvas {x, y, width, height} on the page, size = (w, h) in canvas pixels."""
+    row, together, start = block
+    sx, sy = rect["width"] / size[0], rect["height"] / size[1]
+    return [(rect["x"] + x * sx, rect["y"] + ys[row - 1] * sy) for x, _ in rows[row - 1][start:start + together]]
+
+
+def spend_voucher():
+    """The code is single use: forget it once Pay Now was pressed, so no second show is bought with it."""
+    CFG["booking"]["gv_code"] = ""
+    cfg = json.loads(CFG_PATH.read_text())
+    cfg["booking"]["gv_code"] = ""
+    CFG_PATH.with_name(CFG_PATH.name + ".tmp").write_text(json.dumps(cfg, indent=2))
+    CFG_PATH.with_name(CFG_PATH.name + ".tmp").replace(CFG_PATH)
+
+
+async def book(page, sw, together, dry=False):
+    """Buy the first good block as a guest, paying with the gift voucher saved in the dashboard.
+    Any surprise stops it with an alert saying where; dry=True stops just before Pay Now (for testing)."""
+    async with BOOK_LOCK:
+        b = CFG.get("booking", {})
+        if not (b.get("gv_code") and b.get("email") and b.get("phone")) or together > 6:  # BMS sells at most 6 a go
+            return
+        step = "opening the seat map"
+        try:
+            try:
+                await page.fill("input[type=range]", str(together), timeout=4000)  # the "how many seats" slider
+            except Exception:
+                pass  # the "how many seats" box wasn't there; the default may already be right
+            await page.click("text=Select Seats", timeout=5000)
+            await page.wait_for_timeout(3000)
+            step = "choosing seats"
+            ys = []
+            w, h, b64 = await page.evaluate(CANVAS_JS)
+            import base64
+            rows = find_seats(base64.b64decode(b64), w, h, ys)
+            blocks = good_blocks(rows, sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), together)
+            if not blocks:
+                raise RuntimeError("the seats were taken")
+            rect = await page.evaluate("(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width - a.width)[0]; const r = c.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })()")
+            pay = page.locator("text=/Pay\\s*₹/")
+            for x, y in seat_points(rows, ys, blocks[0], rect, (w, h)):
+                await page.mouse.click(x, y)
+                await page.wait_for_timeout(800)
+                if await pay.count():
+                    break  # BMS selects the rest by itself on some maps
+            if not await pay.count():
+                raise RuntimeError("the Pay button never appeared")
+            step = "paying"
+            await pay.first.click(timeout=5000)
+            for label in ("Accept", "Skip"):  # cinema terms, then the food page
+                await page.click(f'text="{label}"', timeout=8000)
+                await page.wait_for_timeout(2500)
+            await page.wait_for_url("**/order-summary/**", timeout=15000)
+            step = "contact details"
+            email = page.locator('input[placeholder*="abc@gmail"]')
+            if await email.count():  # BMS only asks the first time in a profile
+                await email.fill(b["email"])
+                await page.fill('input[placeholder*="91480"]', b["phone"])
+                await page.click('text="Submit"', timeout=5000)
+            step = "entering the gift voucher"
+            await page.click('text="Gift Voucher"', timeout=15000)
+            await page.fill('input[placeholder*="gift voucher"]', b["gv_code"])
+            total = (re.search(r"Amount Payable\s*₹\s*[\d.,]+", await page.inner_text("body")) or re.search("$", "")).group().replace("\n", " ")
+            if dry:
+                return f"ready to pay: {total}"
+            step = "pressing Pay Now"
+            await page.click('text="Pay Now"', timeout=5000)
+            spend_voucher()
+            await page.wait_for_timeout(10000)
+            await page.screenshot(path=str(SHOTS / f"booking_{int(time.time())}.png"))
+            text = " ".join((await page.inner_text("body")).split())[:160]
+            notify(f"Tried to book: {sw['name']}", f"{total}. Page says: {text}", page.url)
+        except Exception as e:
+            log(f"booking stopped while {step}: {type(e).__name__}: {e}")
+            try:
+                await page.screenshot(path=str(SHOTS / f"booking_failed_{int(time.time())}.png"))
+            except Exception:
+                pass
+            notify(f"Booking stopped: {sw['name']}", f"Stopped while {step}: {e}. The voucher was not used if this says before Pay Now.", sw["url"])
 
 
 # ---------------- lookups for the dashboard ----------------

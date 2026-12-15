@@ -56,6 +56,15 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
 - The first round loads one page alone to warm up the profile, then loads pages in parallel (`parallel_seat_checks`).
 - `expand(cfg)` turns the config into (cinema, movie, date) checks. It skips entries with `enabled: false`, and skips a cinema that isn't in a movie's `cinemas` list when that list exists. No list means all cinemas. A movie's `skip` (`{cinema: [dates]}`) switches single dates off at one cinema; the dashboard's grid edits both.
 
+### Auto-booking
+- `book()` runs right after a good-seat alert, in the same tab, only if `booking.gv_code`, `email` and `phone` are all set in config.json (the dashboard's Settings > Auto-booking).
+- Guest flow, tested live: seat slider (`input[type=range]`, not `#quantity-N`: the slider covers the buttons) > Select Seats > click the block's seats (`seat_points` turns canvas pixels into page coordinates) > Pay > Accept terms > Skip food > contact form (only first time in a profile) > Gift Voucher tab > Pay Now.
+- One booking at a time (`BOOK_LOCK`). After Pay Now `spend_voucher()` clears the code in config.json: a voucher is single use. Any failure before Pay Now alerts with the step and keeps the code.
+- `CANVAS_JS` ignores canvases under half the widest one: the minimap that appears after Select Seats broke row detection.
+- What the page shows after Pay Now was never seen (no real voucher at build time). The alert quotes the page text and a screenshot goes to `shots/booking_*.png`.
+- `dry=True` stops just before Pay Now. Use it to test the flow with a made-up code.
+- The dashboard's `/test-alert` POST sends a test message to the saved ntfy topic.
+
 ### Lookups (add a cinema or movie from the dashboard)
 - The dashboard inserts a row into `jobs`. `jobs_loop` polls the table every 2s.
 - `lookup_cinema` returns the venue, address and screens.

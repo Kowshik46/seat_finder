@@ -45,7 +45,7 @@ python3 dashboard.py                 # 3. in another terminal → http://localho
 
 ## Configure
 
-Most settings below can also be changed in the dashboard's **Settings** section (seats together, back rows %, middle %, pause, seat maps at once, days kept, ntfy topic). They apply on the next round.
+Most settings below can also be changed in the dashboard's **Settings** section (seats together, back rows %, middle %, pause, seat maps at once, days kept, ntfy topic, auto-booking). They apply on the next round. **Send test alert** (next to the ntfy topic) pushes a message to your phone so you can check the topic.
 
 Easiest: start with the example config and use **Add cinema** / **Add movie** on the dashboard. The watcher re-reads `config.json` every round, so changes apply within a minute without a restart.
 
@@ -75,7 +75,10 @@ Easiest: start with the example config and use **Add cinema** / **Add movie** on
 | `interval_seconds` | `[10, 20]` | Random pause between rounds |
 | `parallel_seat_checks` | `4` | Seat maps opened at once |
 | `keep_days` | `7` | Seat checks and log lines older than this are deleted (alerts are kept). About 0.5 MB per show per day otherwise |
+| `booking.gv_code`, `booking.email`, `booking.phone` | off | Auto-booking, see below |
 | `notify.callmebot_whatsapp`, `notify.email` | off | Extra alert channels besides ntfy |
+
+**Auto-booking (optional):** in Settings, fill in **Gift voucher code**, your email and a 10 digit mobile number. When good seats appear, the watcher picks them as a guest (no BookMyShow login), pays with the voucher and sends an alert saying what happened. It tries once: after Pay Now the code is cleared, so a single voucher never buys a second show. If anything goes wrong earlier (seats taken, page changed) it stops before paying, tells you where, and the code stays. The voucher must cover the total, fees included. Cancellation is not available at most cinemas, so only set a code when you want the seats. Leave it empty for alerts only.
 
 **Pick exactly what to watch:** under each movie on the dashboard is a grid of cinemas and dates. Each button turns one cinema on one date on or off.
 

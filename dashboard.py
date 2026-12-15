@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -97,7 +98,8 @@ def settings(c):
     return {"together": s.get("together", 2), "back": round(s.get("back_fraction", 0.6) * 100),
             "middle": round(s.get("middle_fraction", 0.5) * 100), "wait_min": lo, "wait_max": hi,
             "parallel": c.get("parallel_seat_checks", 4), "keep_days": c.get("keep_days", 7),
-            "ntfy_topic": c.get("notify", {}).get("ntfy_topic", "")}
+            "ntfy_topic": c.get("notify", {}).get("ntfy_topic", ""),
+            **{k: c.get("booking", {}).get(k, "") for k in ("gv_code", "email", "phone")}}
 
 
 def _int(v, lo, hi, what):
@@ -117,6 +119,12 @@ def apply_settings(cfg, s):
     topic = str(s["ntfy_topic"]).strip()
     if topic and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
         raise ValueError("an ntfy topic is letters, numbers, - and _ only")
+    code, email, phone = (str(s[k]).strip() for k in ("gv_code", "email", "phone"))
+    if code and not re.fullmatch(r"[A-Za-z0-9]{6,20}", code):
+        raise ValueError("a gift voucher code is letters and numbers only")
+    if code and not (re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) and re.fullmatch(r"\d{10}", phone)):
+        raise ValueError("booking needs your email and a 10 digit mobile number as well")
+    cfg["booking"] = {"gv_code": code, "email": email, "phone": phone}
     cfg.setdefault("seat_defaults", {}).update(seats)
     cfg["interval_seconds"] = [lo, hi]
     cfg["parallel_seat_checks"] = _int(s["parallel"], 1, 8, "seat maps at once")
@@ -180,6 +188,19 @@ def save_tracking(body):
     with open(CONFIG + ".tmp", "w") as f:
         json.dump(cfg, f, indent=2)
     os.replace(CONFIG + ".tmp", CONFIG)  # atomic: the watcher never reads a half-written file
+
+
+def send_test_alert():
+    """Push a test message to the saved ntfy topic, the same way the watcher does."""
+    topic = json.load(open(CONFIG)).get("notify", {}).get("ntfy_topic", "")
+    if not topic:
+        raise ValueError("save an ntfy topic first")
+    req = urllib.request.Request(f"https://ntfy.sh/{topic}", b"If you can read this, alerts work.",
+                                 {"Title": "Test alert from Seat Finder", "Priority": "urgent", "Tags": "rotating_light"})
+    try:
+        urllib.request.urlopen(req, timeout=15).close()
+    except OSError as e:
+        raise ValueError(f"ntfy didn't take it: {e}")
 
 
 def start_lookup(body):
@@ -278,7 +299,7 @@ button.primary{background:var(--accent);border-color:transparent;color:var(--on-
 button.primary:hover{background:color-mix(in srgb,var(--accent) 86%,var(--fg))}
 button.icon{width:28px;height:28px;padding:0;justify-content:center;border-color:transparent;background:transparent;color:var(--mute)}
 button.icon:hover{background:var(--raised);color:var(--fg)}
-input[type=text],input[type=url],input[type=date],input[type=search],input[type=number]{font:inherit;height:32px;padding:0 10px;border-radius:8px;
+input[type=text],input[type=password],input[type=url],input[type=date],input[type=search],input[type=number]{font:inherit;height:32px;padding:0 10px;border-radius:8px;
   border:1px solid var(--line2);background:var(--bg);color:var(--fg);width:100%;min-width:0}
 input::placeholder{color:var(--mute)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -376,7 +397,8 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
 .field .num{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:12px}
 .field .unit{width:28px}
 .field input[type=number]{width:72px;text-align:right;font-variant-numeric:tabular-nums}
-.field input[type=text]{width:180px}
+.field input[type=text],.field input[type=password]{width:180px}
+.field>button{justify-self:start}
 .field .hint{grid-column:1/-1}
 .err{color:var(--bad);font-size:13px;margin:0}
 .working{display:flex;gap:8px;align-items:center;color:var(--fg2);font-size:13px}
@@ -662,25 +684,39 @@ const SETTINGS = [
   ["History and alerts", [
     ["keep_days", "Keep checks for", 1, 90, "days", "Older checks and log lines are deleted. Alerts are kept"],
     ["ntfy_topic", "ntfy topic", 0, 0, "", "Your phone subscribes to this in the ntfy app. Empty = no phone alerts"]]],
+  ["Auto-booking", [
+    ["gv_code", "Gift voucher code", 0, 0, "", "When good seats appear, the watcher books them as a guest and pays with this code, once. Empty = alerts only"],
+    ["email", "Email for the ticket", 0, 0, "", "Needed with a voucher code"],
+    ["phone", "Mobile number", 0, 0, "", "10 digits, needed with a voucher code"]]],
 ];
+const TEXT = ["ntfy_topic", "gv_code", "email", "phone"];
 function renderSettings(s) {
-  $("#sum-settings").textContent = `${s.together} together · back ${s.back}% · middle ${s.middle}% · ${s.wait_min}–${s.wait_max} s pause`;
+  $("#sum-settings").textContent = `${s.together} together · back ${s.back}% · middle ${s.middle}% · ${s.wait_min}–${s.wait_max} s pause${s.gv_code ? " · auto-booking on" : ""}`;
   const box = $("#settings"); box.textContent = "";
   SETTINGS.forEach(([title, fields]) => box.append(h("div", {class: "block"}, h("h3", {}, title), ...fields.map(([k, label, lo, hi, unit, hint]) => {
-    const id = "set-" + k, text = k === "ntfy_topic";
-    const input = h("input", text ? {id, type: "text", value: s[k], spellcheck: "false", autocomplete: "off"}
+    const id = "set-" + k, text = TEXT.includes(k);
+    const input = h("input", text ? {id, type: k === "gv_code" ? "password" : "text", value: s[k], spellcheck: "false", autocomplete: "off"}
                                   : {id, type: "number", value: s[k], min: lo, max: hi, step: 1, inputmode: "numeric"});
     input.onchange = () => {
       const v = text ? input.value.trim() : Number(input.value);
       if (!text && !(Number.isInteger(v) && v >= lo && v <= hi)) { alert(`${label}: a whole number from ${lo} to ${hi}`); cfgJson = ""; return renderTracking(cfg); }
-      if (text && v === "" && !confirm("Without a topic you won't get phone alerts. Clear it?")) { input.value = s[k]; return; }
+      if (k === "ntfy_topic" && v === "" && !confirm("Without a topic you won't get phone alerts. Clear it?")) { input.value = s[k]; return; }
       cfg.settings = {...s, [k]: v};
       if (k === "wait_min" && v > cfg.settings.wait_max) cfg.settings.wait_max = v;
       if (k === "wait_max" && v < cfg.settings.wait_min) cfg.settings.wait_min = v;
       save();
     };
     return h("div", {class: "field"}, h("label", {for: id}, label), h("span", {class: "num"}, input, h("span", {class: "unit"}, unit)), hint && h("p", {class: "hint"}, hint));
-  }))));
+  }), title === "History and alerts" && testButton())));
+}
+function testButton() {
+  const msg = h("span", {class: "hint", role: "status"});
+  const b = h("button", {type: "button", onclick: async () => {
+    msg.textContent = "Sending…";
+    const r = await post("test-alert", {});
+    msg.textContent = r.ok ? "Sent. Check your phone." : "Failed: " + r.statusText;
+  }}, "Send test alert");
+  return h("div", {class: "field"}, b, msg);
 }
 function button(ic, label, onclick) { return h("button", {class: "icon", type: "button", title: label, "aria-label": label, onclick}, icon(ic)); }
 function trow(item, name, acts, extra) {
@@ -839,12 +875,15 @@ class H(BaseHTTPRequestHandler):
             return
         # JSON-only: a cross-site page can't send this without a CORS preflight, which we never answer
         path = urlparse(self.path).path
-        if path not in ("/config", "/lookup", "/alerts") or self.headers.get("Content-Type") != "application/json":
+        if path not in ("/config", "/lookup", "/alerts", "/test-alert") or self.headers.get("Content-Type") != "application/json":
             return self.send_error(400, "bad request")
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             if path == "/config":
                 save_tracking(body)
+                return self.reply({"ok": True})
+            if path == "/test-alert":
+                send_test_alert()
                 return self.reply({"ok": True})
             if path == "/alerts":
                 delete_alerts(body)
