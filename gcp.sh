@@ -6,7 +6,7 @@
 #   ./gcp.sh web         public HTTPS link with a password, for your phone (your own: put it in ./dashboard_password)
 #   ./gcp.sh domain NAME your own address instead, e.g. show.example.com. Remembered: every `up` sets it up again
 #   ./gcp.sh stop        pause the VM: everything is kept, only the disk and fixed IP bill. `up` starts it again
-#   ./gcp.sh status      VM state, services, when it switches itself off
+#   ./gcp.sh status      VM state, IP address, services, when it switches itself off
 #   ./gcp.sh save        copy the VM's settings into the CONFIG_JSON GitHub secret (down does this too)
 #   ./gcp.sh logs        follow the watcher's log
 #   ./gcp.sh ssh         shell on the VM
@@ -96,6 +96,7 @@ status() {
   local s; s=$(state)
   echo "VM $VM in $ZONE: ${s:-not created}"
   [ "$s" = RUNNING ] || return 0
+  echo "IP: $(gcloud compute instances describe "$VM" --zone "$ZONE" --format='value(networkInterfaces[0].accessConfigs[0].natIP)')"
   remote 'echo "watcher: $(systemctl is-active show-watcher)  dashboard: $(systemctl is-active show-dashboard)"
           echo "stops itself: $(cat ~/watcher/vm_stop_at 2>/dev/null || echo unknown)"
           sudo journalctl -u show-watcher -n 5 --no-pager -o cat'
