@@ -98,6 +98,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert json.load(open(d.CONFIG))["movies"][0]["skip"] == {"A": ["20261216"]}
 d.apply_settings(json.loads(json.dumps(c)), {**s, "wait_min": 1, "wait_max": 5})  # a 1 s pause is allowed
 for bad in ({"together": 0}, {"back": 101}, {"wait_min": 0}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"},
+            {"email": "nope"}, {"phone": "+917095221880"}, {"gv_code": "ABC123XYZ", "email": "a@b.co"},
             {"gv_code": "ABC123XYZ"}, {"gv_code": "bad code!", "email": "a@b.co", "phone": "7095221880"},
             {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "123"}):  # a voucher needs email + 10 digit phone
     try:
@@ -130,4 +131,9 @@ with tempfile.TemporaryDirectory() as tmp:  # times survive a save, and no windo
 bk = lambda code: {"booking": {"gv_code": code}}
 assert w.voucher_added({}, bk("ABC123")) and w.voucher_added(bk("OLD123"), bk("ABC123"))
 assert not w.voucher_added(bk("ABC123"), bk("ABC123")) and not w.voucher_added(bk("ABC123"), bk("")) and not w.voucher_added({}, {})
+# asking before paying: the seat's name on the order page, and the answer from the notification's buttons
+assert w.seat_label("M-Ticket Telugu (2D) GOLD - B21 ALLU Cinemas: Kokapet (SCREEN 4)") == "GOLD - B21"
+assert w.seat_label("English (2D) DIRECTOR CHOICE - J14, J15 ALLU") == "DIRECTOR CHOICE - J14, J15" and w.seat_label("Payment options") == ""
+assert w.read_answer("") is None and w.read_answer('{"event":"open"}\n{"event":"message","message":"hello"}\n') is None
+assert w.read_answer('{"event":"message","message":"skip"}\n{"event":"message","message":"book"}\n') == "skip"
 print("ok")

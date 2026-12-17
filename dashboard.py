@@ -122,8 +122,12 @@ def apply_settings(cfg, s):
     code, email, phone = (str(s[k]).strip() for k in ("gv_code", "email", "phone"))
     if code and not re.fullmatch(r"[A-Za-z0-9]{6,20}", code):
         raise ValueError("a gift voucher code is letters and numbers only")
-    if code and not (re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) and re.fullmatch(r"\d{10}", phone)):
-        raise ValueError("booking needs your email and a 10 digit mobile number as well")
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("that email address doesn't look right")
+    if phone and not re.fullmatch(r"\d{10}", phone):
+        raise ValueError("the mobile number must be 10 digits, without +91")
+    if code and not (email and phone):
+        raise ValueError("a voucher code needs your email and mobile number as well")
     cfg["booking"] = {"gv_code": code, "email": email, "phone": phone}
     cfg.setdefault("seat_defaults", {}).update(seats)
     cfg["interval_seconds"] = [lo, hi]
@@ -303,7 +307,7 @@ a{color:inherit}
 button{font:inherit;font-weight:500;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:var(--card);
   color:var(--fg);cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;
   transition:background-color .15s var(--ease),border-color .15s var(--ease),transform .15s var(--ease)}
-button:hover{background:var(--raised)}button:active{transform:scale(.98)}button:disabled{opacity:.55;cursor:default}
+button:hover{background:var(--raised)}button:active{transform:scale(.98)}button:disabled,input:disabled{opacity:.55;cursor:not-allowed}
 button.primary{background:var(--accent);border-color:transparent;color:var(--on-accent)}
 button.primary:hover{background:color-mix(in srgb,var(--accent) 86%,var(--fg))}
 button.icon{width:28px;height:28px;padding:0;justify-content:center;border-color:transparent;background:transparent;color:var(--mute)}
@@ -462,6 +466,8 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
 </div><script>
 const $ = s => document.querySelector(s);
 const ICONS = {
+  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M10.73 5.08a10.74 10.74 0 0 1 11.2 6.57 1 1 0 0 1 0 .7 10.8 10.8 0 0 1-1.44 2.49"/><path d="M14.08 14.16a3 3 0 0 1-4.24-4.24"/><path d="M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14"/><path d="m2 2 20 20"/>',
   refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
@@ -696,9 +702,9 @@ const SETTINGS = [
     ["keep_days", "Keep checks for", 1, 90, "days", "Older checks and log lines are deleted. Alerts are kept"],
     ["ntfy_topic", "ntfy topic", 0, 0, "", "Your phone subscribes to this in the ntfy app. Empty = no phone alerts"]]],
   ["Auto-booking", [
-    ["gv_code", "Gift voucher code", 0, 0, "", "When good seats appear, the watcher books them as a guest and pays with this code, once. Empty = alerts only"],
-    ["email", "Email for the ticket", 0, 0, "", "Needed with a voucher code"],
-    ["phone", "Mobile number", 0, 0, "", "10 digits, needed with a voucher code"]]],
+    ["email", "Email for the ticket", 0, 0, "", ""],
+    ["phone", "Mobile number", 0, 0, "", "10 digits, without +91"],
+    ["gv_code", "Gift voucher code", 0, 0, "", "When good seats appear, the watcher holds them and asks on your phone. No answer in 3 minutes = it books, paying with this code, once. Empty = alerts only"]]],
 ];
 const TEXT = ["ntfy_topic", "gv_code", "email", "phone"];
 function renderSettings(s) {
@@ -708,6 +714,17 @@ function renderSettings(s) {
     const id = "set-" + k, text = TEXT.includes(k);
     const input = h("input", text ? {id, type: k === "gv_code" ? "password" : "text", value: s[k], spellcheck: "false", autocomplete: "off"}
                                   : {id, type: "number", value: s[k], min: lo, max: hi, step: 1, inputmode: "numeric"});
+    let eye = null;
+    if (k === "gv_code") {
+      input.disabled = !s.gv_code && !(s.email && s.phone);  // a saved code can always be cleared
+      if (input.disabled) hint = "Add your email and mobile number first";
+      eye = button("eye", "Show code", () => {
+        const show = input.type === "password", label = show ? "Hide code" : "Show code";
+        input.type = show ? "text" : "password";
+        eye.replaceChildren(icon(show ? "eyeoff" : "eye")); eye.title = label; eye.setAttribute("aria-label", label);
+      });
+      eye.disabled = input.disabled;
+    }
     input.onchange = () => {
       const v = text ? input.value.trim() : Number(input.value);
       if (!text && !(Number.isInteger(v) && v >= lo && v <= hi)) { alert(`${label}: a whole number from ${lo} to ${hi}`); cfgJson = ""; return renderTracking(cfg); }
@@ -717,7 +734,10 @@ function renderSettings(s) {
       if (k === "wait_max" && v < cfg.settings.wait_min) cfg.settings.wait_min = v;
       save();
     };
-    return h("div", {class: "field"}, h("label", {for: id}, label), h("span", {class: "num"}, input, h("span", {class: "unit"}, unit)), hint && h("p", {class: "hint"}, hint));
+    return h("div", {class: "field"}, h("label", {for: id}, label), h("span", {class: "num"}, input, eye || h("span", {class: "unit"}, unit)), hint && h("p", {class: "hint"}, hint),
+      k === "gv_code" && !input.disabled && h("div", {class: "hint"}, h("a", {href: "https://in.bookmyshow.com/giftcards", target: "_blank", rel: "noopener",
+        onclick: () => { if (input.value) navigator.clipboard?.writeText(input.value).catch(() => {}); }}, "Check balance"),
+        " Copies your code and opens BookMyShow. Click Check Gift Card Balance there and paste"));
   }), title === "History and alerts" && testButton())));
 }
 function testButton() {

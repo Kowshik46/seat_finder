@@ -59,7 +59,11 @@ python -m py_compile watcher.py dashboard.py && bash -n gcp.sh run.sh   # same a
 
 ### Auto-booking
 - `book()` runs right after a good-seat alert, in the same tab, only if `booking.gv_code`, `email` and `phone` are all set in config.json (the dashboard's Settings > Auto-booking).
-- Guest flow, tested live: seat slider (`input[type=range]`, not `#quantity-N`: the slider covers the buttons) > Select Seats > click the block's seats (`seat_points` turns canvas pixels into page coordinates) > Pay > Accept terms > Skip food > contact form (only first time in a profile) > Gift Voucher tab > Pay Now.
+- Guest flow, tested live: seat slider (`input[type=range]`, not `#quantity-N`: the slider covers the buttons) > Select Seats > click the block's seats (`seat_points` turns canvas pixels into page coordinates) > Pay > Accept terms > Skip food > contact form (only first time in a profile) > Gift Voucher tab > ask on the phone > Pay Now.
+- `ask()` pushes "Book this seat?" (seat and total) with Book it / Skip buttons. The buttons post to a random one-off ntfy topic that `ask()` polls for `ASK_SECONDS` (180). **No answer books it**: the owner chose that. BMS still held the seat after 190s when tested. Skipped blocks go in `state["skipped"]` and aren't offered again until a new voucher is saved or the watcher restarts. The whole round waits while it asks.
+- Before asking, it checks the page shows the configured email or phone: BMS remembers the last contact details used in a browser profile.
+- The gift card balance page is behind reCAPTCHA, so the dashboard only links to it ("Check balance" also copies the code). Don't automate it.
+- The browser page is 1800px tall: BMS clips the seat map to the page, which hid the front rows of big halls.
 - One booking at a time (`BOOK_LOCK`). After Pay Now `spend_voucher()` clears the code in config.json: a voucher is single use. Any failure before Pay Now alerts with the step and keeps the code.
 - `CANVAS_JS` ignores canvases under half the widest one: the minimap that appears after Select Seats broke row detection.
 - What the page shows after Pay Now was never seen (no real voucher at build time). The alert quotes the page text and a screenshot goes to `shots/booking_*.png`.

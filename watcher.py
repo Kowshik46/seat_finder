@@ -9,6 +9,7 @@ import asyncio
 import json
 import random
 import re
+import secrets
 import smtplib
 import sqlite3
 import sys
@@ -87,7 +88,7 @@ def _http(url, data=None, headers=None):
         return r.status
 
 
-def notify(title, body, click_url=None):
+def notify(title, body, click_url=None, actions=None):
     print("\a", end="", flush=True)  # terminal bell
     log(f"ALERT: {title} | {body}")
 
@@ -98,6 +99,8 @@ def notify(title, body, click_url=None):
             if click_url:
                 h["Click"] = click_url
                 h["Actions"] = f"view, Book now, {click_url}, clear=true"
+            if actions:
+                h["Actions"] = actions
             _http(f"https://ntfy.sh/{topic}", body.encode("utf-8"), h)
         except Exception as e:
             log(f"ntfy failed: {e}")
@@ -328,17 +331,59 @@ async def check_seats(page, sw, state, first):
     free = sum(av for r in rows for _, av in r)
     log(f"{sw['name']}: {len(rows)} rows, {free} free seats, {len(blocks)} good block(s)")
     record(sw, "GOOD SEATS" if blocks else "open", free, len(blocks))
-    new = set(blocks) - state.get("seen", set())  # alert on blocks we haven't seen, not just a higher count
+    skipped = state.setdefault("skipped", set())  # seats you said no to: they come back as free once BMS lets go of them
+    new = set(blocks) - state.get("seen", set()) - skipped  # alert on blocks we haven't seen, not just a higher count
     if new:
         where = ", ".join(sorted({f"row {r} from back" for r, _, _ in new}))
         await page.screenshot(path=str(SHOTS / f"seats_{int(time.time())}.png"))
         notify(f"Good seats: {sw['name']}", f"{len(new)} new block(s) of {sw.get('together', 2)} together: {where}", url)
-        await book(page, sw, sw.get("together", 2))  # does nothing unless a gift voucher is set up in the dashboard
+        no = await book(page, sw, sw.get("together", 2), skipped=skipped)  # does nothing unless a gift voucher is set up in the dashboard
+        if no:
+            skipped.add(no)
+            blocks = []  # look at the other good seats again next round
     state["seen"] = set(blocks)
 
 
 # ---------------- booking (guest checkout + gift voucher) ----------------
 BOOK_LOCK = asyncio.Lock()  # one booking at a time: a voucher can only be spent once
+ASK_SECONDS = 180  # time to answer "Book this seat?"; BMS lets go of an unpaid seat after a few minutes
+
+
+def seat_label(text):
+    """The seats as the order page names them, like "GOLD - B21", or "" if they aren't there."""
+    m = re.search(r"[A-Z][A-Z. ]* - [A-Z]{1,2}\d{1,3}(, ?[A-Z]{1,2}\d{1,3})*\b", text)
+    return m.group() if m else ""
+
+
+def read_answer(lines):
+    """ntfy's JSON lines -> the first "book" or "skip" sent by a notification button, or None."""
+    for ln in lines.splitlines():
+        m = json.loads(ln) if ln.strip() else {}
+        if m.get("event") == "message" and m.get("message") in ("book", "skip"):
+            return m["message"]
+
+
+async def ask(title, body, url):
+    """Push a question with Book it / Skip buttons. Returns "book", "skip" or None (no answer in time).
+    The buttons post to a random one-off ntfy topic, so answers don't buzz your phone and nobody can guess it."""
+    if not NOTIFY.get("ntfy_topic"):
+        return None  # nowhere to ask
+    reply = "https://ntfy.sh/sf-" + secrets.token_hex(16)
+    notify(title, body, url, "; ".join(f"http, {label}, {reply}, method=POST, body={a}, clear=true" for label, a in (("Book it", "book"), ("Skip", "skip"))))
+
+    def poll():
+        with urllib.request.urlopen(f"{reply}/json?poll=1&since=all", timeout=10) as res:
+            return read_answer(res.read().decode())
+
+    end = time.monotonic() + ASK_SECONDS
+    while time.monotonic() < end:
+        await asyncio.sleep(5)
+        try:
+            if answer := await asyncio.to_thread(poll):
+                return answer
+        except (OSError, ValueError) as e:
+            log(f"couldn't check for an answer: {e}")
+    return None
 
 
 def seat_points(rows, ys, block, rect, size):
@@ -363,8 +408,9 @@ def spend_voucher():
     CFG_PATH.with_name(CFG_PATH.name + ".tmp").replace(CFG_PATH)
 
 
-async def book(page, sw, together, dry=False):
+async def book(page, sw, together, dry=False, skipped=()):
     """Buy the first good block as a guest, paying with the gift voucher saved in the dashboard.
+    Asks on the phone before paying; no answer means yes. Returns the block if you said skip. `skipped` blocks are left alone.
     Any surprise stops it with an alert saying where; dry=True stops just before Pay Now (for testing)."""
     async with BOOK_LOCK:
         b = CFG.get("booking", {})
@@ -383,6 +429,7 @@ async def book(page, sw, together, dry=False):
             import base64
             rows = find_seats(base64.b64decode(b64), w, h, ys)
             blocks = good_blocks(rows, sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), together)
+            blocks = [x for x in blocks if x not in skipped]
             if not blocks:
                 raise RuntimeError("the seats were taken")
             rect = await page.evaluate("(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width - a.width)[0]; const r = c.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })()")
@@ -409,16 +456,27 @@ async def book(page, sw, together, dry=False):
             step = "entering the gift voucher"
             await page.click('text="Gift Voucher"', timeout=15000)
             await page.fill('input[placeholder*="gift voucher"]', b["gv_code"])
-            total = (re.search(r"Amount Payable\s*₹\s*[\d.,]+", await page.inner_text("body")) or re.search("$", "")).group().replace("\n", " ")
+            text = " ".join((await page.inner_text("body")).split())
+            total = (re.search(r"Amount Payable\s*₹\s*[\d.,]+", text) or re.search("$", "")).group()
+            seat = seat_label(text) or f"row {blocks[0][0]} from the back"
+            if b["email"].lower() not in text.lower() and b["phone"] not in text:  # BMS remembers who booked last in this profile
+                raise RuntimeError("the page has someone else's contact details, so the ticket would go to them")
             if dry:
-                return f"ready to pay: {total}"
+                return f"ready to pay: {seat}, {total}"
+            step = "waiting for your answer"
+            answer = await ask(f"Book this seat? {sw['name']}", f"{seat}. {total}. No answer in {ASK_SECONDS // 60} minutes = it books.", sw["url"])
+            log(f"booking answer: {answer or 'none, so booking'}")
+            if answer == "skip":
+                return blocks[0]
+            if json.loads(CFG_PATH.read_text()).get("booking", {}).get("gv_code") != b["gv_code"]:
+                raise RuntimeError("the voucher was changed or removed on the dashboard")
             step = "pressing Pay Now"
             await page.click('text="Pay Now"', timeout=5000)
             spend_voucher()
             await page.wait_for_timeout(10000)
             await page.screenshot(path=str(SHOTS / f"booking_{int(time.time())}.png"))
             text = " ".join((await page.inner_text("body")).split())[:160]
-            notify(f"Tried to book: {sw['name']}", f"{total}. Page says: {text}", page.url)
+            notify(f"Tried to book: {sw['name']}", f"{seat}. {total}. Page says: {text}", page.url)
         except Exception as e:
             log(f"booking stopped while {step}: {type(e).__name__}: {e}")
             try:
