@@ -108,7 +108,7 @@ for bad in ({"together": 0}, {"back": 101}, {"wait_min": 0}, {"wait_min": 30, "w
         pass
 cfg = {}
 d.apply_settings(cfg, {**s, "gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "7095221880"})
-assert cfg["booking"] == {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "7095221880"}
+assert cfg["booking"] == {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "7095221880", "auto": False}
 d.apply_settings(cfg, {**s, "gv_code": ""})  # empty code = alerts only, no contact needed
 assert not cfg["booking"]["gv_code"]
 for bad in ({"from": "00:00"}, {"from": "25:00", "to": "01:00"}, {"from": "0:00", "to": "1:00"}, "late"):
@@ -134,6 +134,22 @@ assert not w.voucher_added(bk("ABC123"), bk("ABC123")) and not w.voucher_added(b
 # asking before paying: the seat's name on the order page, and the answer from the notification's buttons
 assert w.seat_label("M-Ticket Telugu (2D) GOLD - B21 ALLU Cinemas: Kokapet (SCREEN 4)") == "GOLD - B21"
 assert w.seat_label("English (2D) DIRECTOR CHOICE - J14, J15 ALLU") == "DIRECTOR CHOICE - J14, J15" and w.seat_label("Payment options") == ""
-assert w.read_answer("") is None and w.read_answer('{"event":"open"}\n{"event":"message","message":"hello"}\n') is None
-assert w.read_answer('{"event":"message","message":"skip"}\n{"event":"message","message":"book"}\n') == "skip"
+assert not w.read_answer("") and not w.read_answer('{"event":"open"}\n{"event":"message","message":"hello"}\n')
+assert w.read_answer('{"event":"open"}\n{"event":"message","message":"book"}\n')
+w.CFG, w.NOTIFY, full = {"booking": {"gv_code": "ABC123", "email": "a@b.co", "phone": "7095221880"}}, {"ntfy_topic": "t"}, w.CFG
+assert w.can_book(1) and not w.can_book(7)
+w.NOTIFY = {}
+assert not w.can_book(1)  # would have to ask, but has nowhere to
+w.CFG["booking"]["auto"] = True
+assert w.can_book(1)
+w.CFG = full
+for v, want in ((True, True), (False, False), ("yes", False)):  # the dashboard's "Book without asking" switch
+    out = json.loads(json.dumps(c))
+    d.apply_settings(out, {**s, "auto": v})
+    assert out["booking"]["auto"] is want and d.settings(out)["auto"] is want
+# a refused or skipped seat: its neighbour is offered instead, and BookMyShow's reason is readable
+row = [[(x, x in (4, 5)) for x in range(10)]]
+assert w.good_blocks(row, 1, 1, 1) == [(1, 1, 4)] and w.good_blocks(w.without(row, {(1, 1, 4)}), 1, 1, 1) == [(1, 1, 5)]
+assert w.good_blocks(w.without(row, {(1, 1, 4), (1, 1, 5)}), 1, 1, 1) == [] and w.without(row, ()) == row
+assert w.refusal("1 Ticket\nSorry! Something is not right.\nSorry! These seats are no longer available. (#3)\n\nRefresh") == "Sorry! These seats are no longer available. (#3)"
 print("ok")

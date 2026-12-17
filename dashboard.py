@@ -99,6 +99,7 @@ def settings(c):
             "middle": round(s.get("middle_fraction", 0.5) * 100), "wait_min": lo, "wait_max": hi,
             "parallel": c.get("parallel_seat_checks", 4), "keep_days": c.get("keep_days", 7),
             "ntfy_topic": c.get("notify", {}).get("ntfy_topic", ""),
+            "auto": c.get("booking", {}).get("auto") is True,
             **{k: c.get("booking", {}).get(k, "") for k in ("gv_code", "email", "phone")}}
 
 
@@ -128,7 +129,7 @@ def apply_settings(cfg, s):
         raise ValueError("the mobile number must be 10 digits, without +91")
     if code and not (email and phone):
         raise ValueError("a voucher code needs your email and mobile number as well")
-    cfg["booking"] = {"gv_code": code, "email": email, "phone": phone}
+    cfg["booking"] = {"gv_code": code, "email": email, "phone": phone, "auto": s.get("auto") is True}
     cfg.setdefault("seat_defaults", {}).update(seats)
     cfg["interval_seconds"] = [lo, hi]
     cfg["parallel_seat_checks"] = _int(s["parallel"], 1, 8, "seat maps at once")
@@ -704,14 +705,18 @@ const SETTINGS = [
   ["Auto-booking", [
     ["email", "Email for the ticket", 0, 0, "", ""],
     ["phone", "Mobile number", 0, 0, "", "10 digits, without +91"],
-    ["gv_code", "Gift voucher code", 0, 0, "", "When good seats appear, the watcher holds them and asks on your phone. No answer in 3 minutes = it books, paying with this code, once. Empty = alerts only"]]],
+    ["gv_code", "Gift voucher code", 0, 0, "", "When good seats appear, the watcher books them and pays with this code, once. Empty = alerts only"],
+    ["auto", "Book without asking", 0, 0, "", "On: books the first good seat straight away. Off: holds it and asks on your phone. If you don't tap Book it within 3 minutes, the seat is let go"]]],
 ];
 const TEXT = ["ntfy_topic", "gv_code", "email", "phone"];
 function renderSettings(s) {
-  $("#sum-settings").textContent = `${s.together} together · back ${s.back}% · middle ${s.middle}% · ${s.wait_min}–${s.wait_max} s pause${s.gv_code ? " · auto-booking on" : ""}`;
+  $("#sum-settings").textContent = `${s.together} together · back ${s.back}% · middle ${s.middle}% · ${s.wait_min}–${s.wait_max} s pause${s.gv_code ? (s.auto ? " · books without asking" : " · asks before booking") : ""}`;
   const box = $("#settings"); box.textContent = "";
   SETTINGS.forEach(([title, fields]) => box.append(h("div", {class: "block"}, h("h3", {}, title), ...fields.map(([k, label, lo, hi, unit, hint]) => {
     const id = "set-" + k, text = TEXT.includes(k);
+    if (k === "auto") return h("div", {class: "field"}, h("label", {for: id}, label),
+      h("input", {id, type: "checkbox", class: "switch", checked: s[k], onchange: e => { cfg.settings = {...s, [k]: e.target.checked}; save(); }}),
+      h("p", {class: "hint"}, hint));
     const input = h("input", text ? {id, type: k === "gv_code" ? "password" : "text", value: s[k], spellcheck: "false", autocomplete: "off"}
                                   : {id, type: "number", value: s[k], min: lo, max: hi, step: 1, inputmode: "numeric"});
     let eye = null;

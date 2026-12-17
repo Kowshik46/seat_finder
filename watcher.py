@@ -286,6 +286,12 @@ def good_blocks(rows, back_fraction=0.6, middle_fraction=0.5, together=2):
     return out
 
 
+def without(rows, blocks):
+    """The same rows with these blocks' seats marked as taken, so good_blocks offers their neighbours instead."""
+    gone = {(r - 1, i) for r, n, start in blocks for i in range(start, start + n)}
+    return [[(x, av and (i, j) not in gone) for j, (x, av) in enumerate(row)] for i, row in enumerate(rows)]
+
+
 async def check_seats(page, sw, state, first):
     url = sw["url"]
     try:
@@ -327,26 +333,27 @@ async def check_seats(page, sw, state, first):
         await page.screenshot(path=str(SHOTS / f"unreadable_{int(time.time())}.png"))
         record(sw, "unreadable")
         return
-    blocks = good_blocks(rows, sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), sw.get("together", 2))
+    skipped = state.setdefault("skipped", set())  # seats you passed on: they come back as free once BMS lets go of them
+    blocks = good_blocks(without(rows, skipped), sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), sw.get("together", 2))
     free = sum(av for r in rows for _, av in r)
     log(f"{sw['name']}: {len(rows)} rows, {free} free seats, {len(blocks)} good block(s)")
     record(sw, "GOOD SEATS" if blocks else "open", free, len(blocks))
-    skipped = state.setdefault("skipped", set())  # seats you said no to: they come back as free once BMS lets go of them
-    new = set(blocks) - state.get("seen", set()) - skipped  # alert on blocks we haven't seen, not just a higher count
-    if new:
-        where = ", ".join(sorted({f"row {r} from back" for r, _, _ in new}))
-        await page.screenshot(path=str(SHOTS / f"seats_{int(time.time())}.png"))
-        notify(f"Good seats: {sw['name']}", f"{len(new)} new block(s) of {sw.get('together', 2)} together: {where}", url)
-        no = await book(page, sw, sw.get("together", 2), skipped=skipped)  # does nothing unless a gift voucher is set up in the dashboard
+    new = set(blocks) - state.get("seen", set())  # alert on blocks we haven't seen, not just a higher count
+    if new and can_book(sw.get("together", 2)):  # go straight for the seat, every second counts; book() sends its own alerts
+        no = await book(page, sw, sw.get("together", 2), skipped=skipped)
         if no:
             skipped.add(no)
             blocks = []  # look at the other good seats again next round
+    elif new:
+        where = ", ".join(sorted({f"row {r} from back" for r, _, _ in new}))
+        await page.screenshot(path=str(SHOTS / f"seats_{int(time.time())}.png"))
+        notify(f"Good seats: {sw['name']}", f"{len(new)} new block(s) of {sw.get('together', 2)} together: {where}", url)
     state["seen"] = set(blocks)
 
 
 # ---------------- booking (guest checkout + gift voucher) ----------------
 BOOK_LOCK = asyncio.Lock()  # one booking at a time: a voucher can only be spent once
-ASK_SECONDS = 180  # time to answer "Book this seat?"; BMS lets go of an unpaid seat after a few minutes
+ASK_SECONDS = 180  # time to press "Book it"; BMS lets go of an unpaid seat after a few minutes
 
 
 def seat_label(text):
@@ -356,20 +363,16 @@ def seat_label(text):
 
 
 def read_answer(lines):
-    """ntfy's JSON lines -> the first "book" or "skip" sent by a notification button, or None."""
-    for ln in lines.splitlines():
-        m = json.loads(ln) if ln.strip() else {}
-        if m.get("event") == "message" and m.get("message") in ("book", "skip"):
-            return m["message"]
+    """ntfy's JSON lines -> was the "Book it" button pressed?"""
+    msgs = (json.loads(ln) for ln in lines.splitlines() if ln.strip())
+    return any(m.get("event") == "message" and m.get("message") == "book" for m in msgs)
 
 
 async def ask(title, body, url):
-    """Push a question with Book it / Skip buttons. Returns "book", "skip" or None (no answer in time).
-    The buttons post to a random one-off ntfy topic, so answers don't buzz your phone and nobody can guess it."""
-    if not NOTIFY.get("ntfy_topic"):
-        return None  # nowhere to ask
+    """Push a question with a Book it button. True if it's pressed within ASK_SECONDS, otherwise False.
+    The button posts to a random one-off ntfy topic, so the answer doesn't buzz your phone and nobody can guess it."""
     reply = "https://ntfy.sh/sf-" + secrets.token_hex(16)
-    notify(title, body, url, "; ".join(f"http, {label}, {reply}, method=POST, body={a}, clear=true" for label, a in (("Book it", "book"), ("Skip", "skip"))))
+    notify(title, body, url, f"http, Book it, {reply}, method=POST, body=book, clear=true")
 
     def poll():
         with urllib.request.urlopen(f"{reply}/json?poll=1&since=all", timeout=10) as res:
@@ -379,11 +382,11 @@ async def ask(title, body, url):
     while time.monotonic() < end:
         await asyncio.sleep(5)
         try:
-            if answer := await asyncio.to_thread(poll):
-                return answer
+            if await asyncio.to_thread(poll):
+                return True
         except (OSError, ValueError) as e:
             log(f"couldn't check for an answer: {e}")
-    return None
+    return False
 
 
 def seat_points(rows, ys, block, rect, size):
@@ -408,46 +411,95 @@ def spend_voucher():
     CFG_PATH.with_name(CFG_PATH.name + ".tmp").replace(CFG_PATH)
 
 
+class Refused(Exception):
+    """BookMyShow wouldn't hold the seat (someone was faster, or the cinema blocks it). Another seat may still work."""
+
+
+def can_book(together):
+    b = CFG.get("booking", {})
+    asks = b.get("auto") or NOTIFY.get("ntfy_topic")  # asking first needs somewhere to ask
+    return bool(b.get("gv_code") and b.get("email") and b.get("phone") and asks) and together <= 6  # BMS sells at most 6 a go
+
+
+async def hold(page, sw, together, avoid):
+    """From the seat map to the payment page: picks the first good block not in `avoid` and returns it, now held for us.
+    Raises Refused (with the block as .block) if BMS says no."""
+    await page.fill("input[type=range]", str(together), timeout=15000)  # the "how many seats" slider
+    await page.click("text=Select Seats", timeout=5000)
+    try:  # shown top right; BMS starts at 2
+        await page.locator(f"text=/^\\s*{together} Tickets?\\s*$/").first.wait_for(timeout=5000)
+    except Exception:
+        raise RuntimeError(f"the page didn't switch to {together} ticket(s)")
+    await page.wait_for_timeout(1000)
+    ys = []
+    w, h, b64 = await page.evaluate(CANVAS_JS)
+    import base64
+    rows = find_seats(base64.b64decode(b64), w, h, ys)
+    blocks = good_blocks(without(rows, avoid), sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), together)
+    if not blocks:
+        raise RuntimeError("no good seats left")
+    rect = await page.evaluate("(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width - a.width)[0]; const r = c.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })()")
+    pay = page.locator("text=/Pay\\s*₹/").first
+    for x, y in seat_points(rows, ys, blocks[0], rect, (w, h)):
+        await page.mouse.click(x, y)
+        try:
+            await pay.wait_for(timeout=1500)
+            break  # BMS selects the rest by itself on some maps
+        except Exception:
+            pass
+    else:
+        raise RuntimeError("the Pay button never appeared")
+    await pay.click(timeout=5000)
+    sorry = page.locator("text=Something is not right").first
+    accept, skip = page.locator('text="Accept"').first, page.locator('text="Skip"').first
+    order = page.locator("text=/^(Contact Details|Payment options)$/").first
+    for button in (accept, skip):  # cinema terms, then the food page
+        await button.or_(sorry).or_(order).first.wait_for(timeout=15000)
+        if await sorry.count():
+            e = Refused(refusal(await page.inner_text("body")))
+            e.block = blocks[0]
+            raise e
+        if await button.count():
+            await page.wait_for_timeout(500)
+            await button.click(timeout=8000)
+    await page.wait_for_url("**/order-summary/**", timeout=15000)
+    return blocks[0]
+
+
+def refusal(text):
+    """What BookMyShow's "Sorry! Something is not right." box says."""
+    m = re.search(r"Something is not right\.?\s*(.+?)\s*(Refresh|$)", " ".join(text.split()))
+    return m.group(1)[:160] if m else "no reason given"
+
+
 async def book(page, sw, together, dry=False, skipped=()):
     """Buy the first good block as a guest, paying with the gift voucher saved in the dashboard.
-    Asks on the phone before paying; no answer means yes. Returns the block if you said skip. `skipped` blocks are left alone.
+    If BMS refuses a seat it goes for the next good one, up to 3 in all.
+    booking.auto pays straight away; otherwise it asks on the phone first and returns the block if you didn't press Book it.
+    `skipped` blocks are left alone.
     Any surprise stops it with an alert saying where; dry=True stops just before Pay Now (for testing)."""
     async with BOOK_LOCK:
-        b = CFG.get("booking", {})
-        if not (b.get("gv_code") and b.get("email") and b.get("phone")) or together > 6:  # BMS sells at most 6 a go
+        if not can_book(together):
             return
-        step = "opening the seat map"
+        b = CFG["booking"]
+        step, why = "holding a seat", []
         try:
-            await page.fill("input[type=range]", str(together), timeout=15000)  # the "how many seats" slider
-            await page.click("text=Select Seats", timeout=5000)
-            await page.wait_for_timeout(3000)
-            if not await page.locator(f"text=/^\\s*{together} Tickets?\\s*$/").count():  # shown top right; BMS starts at 2
-                raise RuntimeError(f"the page didn't switch to {together} ticket(s)")
-            step = "choosing seats"
-            ys = []
-            w, h, b64 = await page.evaluate(CANVAS_JS)
-            import base64
-            rows = find_seats(base64.b64decode(b64), w, h, ys)
-            blocks = good_blocks(rows, sw.get("back_fraction", 0.6), sw.get("middle_fraction", 0.5), together)
-            blocks = [x for x in blocks if x not in skipped]
-            if not blocks:
-                raise RuntimeError("the seats were taken")
-            rect = await page.evaluate("(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width - a.width)[0]; const r = c.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })()")
-            pay = page.locator("text=/Pay\\s*₹/")
-            for x, y in seat_points(rows, ys, blocks[0], rect, (w, h)):
-                await page.mouse.click(x, y)
-                await page.wait_for_timeout(800)
-                if await pay.count():
-                    break  # BMS selects the rest by itself on some maps
-            if not await pay.count():
-                raise RuntimeError("the Pay button never appeared")
-            step = "paying"
-            await pay.first.click(timeout=5000)
-            for label in ("Accept", "Skip"):  # cinema terms, then the food page
-                await page.click(f'text="{label}"', timeout=8000)
-                await page.wait_for_timeout(2500)
-            await page.wait_for_url("**/order-summary/**", timeout=15000)
-            step = "contact details"
+            avoid = set(skipped)
+            for attempt in range(3):
+                if attempt:
+                    await page.goto(sw["url"], wait_until="domcontentloaded", timeout=45000)
+                try:
+                    block = await hold(page, sw, together, avoid)
+                    break
+                except Refused as e:
+                    log(f"seat refused (row {e.block[0]} from the back): {e}")
+                    why.append(f"BookMyShow refused a seat in row {e.block[0]} from the back: {e}")
+                    await page.screenshot(path=str(SHOTS / f"refused_{int(time.time())}.png"))
+                    avoid.add(e.block)
+            else:
+                raise RuntimeError("3 seats refused")
+            step = "filling in contact details"
+            await page.wait_for_timeout(2500)
             email = page.locator('input[placeholder*="abc@gmail"]')
             if await email.count():  # BMS only asks the first time in a profile
                 await email.fill(b["email"])
@@ -458,21 +510,20 @@ async def book(page, sw, together, dry=False, skipped=()):
             await page.fill('input[placeholder*="gift voucher"]', b["gv_code"])
             text = " ".join((await page.inner_text("body")).split())
             total = (re.search(r"Amount Payable\s*₹\s*[\d.,]+", text) or re.search("$", "")).group()
-            seat = seat_label(text) or f"row {blocks[0][0]} from the back"
+            seat = seat_label(text) or f"row {block[0]} from the back"
             if b["email"].lower() not in text.lower() and b["phone"] not in text:  # BMS remembers who booked last in this profile
                 raise RuntimeError("the page has someone else's contact details, so the ticket would go to them")
             if dry:
                 return f"ready to pay: {seat}, {total}"
-            step = "waiting for your answer"
-            answer = await ask(f"Book this seat? {sw['name']}", f"{seat}. {total}. No answer in {ASK_SECONDS // 60} minutes = it books.", sw["url"])
-            log(f"booking answer: {answer or 'none, so booking'}")
-            if answer == "skip":
-                return blocks[0]
-            if json.loads(CFG_PATH.read_text()).get("booking", {}).get("gv_code") != b["gv_code"]:
-                raise RuntimeError("the voucher was changed or removed on the dashboard")
+            if not b.get("auto"):
+                step = "waiting for your answer"
+                if not await ask(f"Book this seat? {sw['name']}", f"{seat}. {total}. Tap Book it within {ASK_SECONDS // 60} minutes, or it lets the seat go.", sw["url"]):
+                    log(f"no answer, letting {seat} go")
+                    return block
             step = "pressing Pay Now"
             await page.click('text="Pay Now"', timeout=5000)
             spend_voucher()
+            step = "reading the page after Pay Now"
             await page.wait_for_timeout(10000)
             await page.screenshot(path=str(SHOTS / f"booking_{int(time.time())}.png"))
             text = " ".join((await page.inner_text("body")).split())[:160]
@@ -483,7 +534,8 @@ async def book(page, sw, together, dry=False, skipped=()):
                 await page.screenshot(path=str(SHOTS / f"booking_failed_{int(time.time())}.png"))
             except Exception:
                 pass
-            notify(f"Booking stopped: {sw['name']}", f"Stopped while {step}: {e}. The voucher was not used if this says before Pay Now.", sw["url"])
+            paid = "Check your email and BookMyShow: it may have been paid." if "Pay Now" in step else "Your voucher wasn't used."
+            notify(f"Booking stopped: {sw['name']}", f"{'. '.join(why + [''])}Stopped while {step}: {str(e).splitlines()[0]}. {paid}", sw["url"])
 
 
 # ---------------- lookups for the dashboard ----------------
