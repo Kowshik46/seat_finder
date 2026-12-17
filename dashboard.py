@@ -113,7 +113,7 @@ def apply_settings(cfg, s):
     seats = {"together": _int(s["together"], 1, 10, "seats together"),
              "back_fraction": _int(s["back"], 10, 100, "back rows %") / 100,
              "middle_fraction": _int(s["middle"], 10, 100, "middle of the row %") / 100}
-    lo, hi = _int(s["wait_min"], 5, 600, "shortest pause"), _int(s["wait_max"], 5, 600, "longest pause")
+    lo, hi = _int(s["wait_min"], 1, 600, "shortest pause"), _int(s["wait_max"], 1, 600, "longest pause")
     if lo > hi:
         raise ValueError("the shortest pause is longer than the longest")
     topic = str(s["ntfy_topic"]).strip()
@@ -689,8 +689,8 @@ const SETTINGS = [
     ["back", "Back rows", 10, 100, "%", "60% = only the back 60% of rows count"],
     ["middle", "Middle of the row", 10, 100, "%", "50% = skip a quarter of each row at both ends"]]],
   ["Checking", [
-    ["wait_min", "Pause, at least", 5, 600, "s", ""],
-    ["wait_max", "Pause, at most", 5, 600, "s", "A random pause in this range between rounds"],
+    ["wait_min", "Pause, at least", 1, 600, "s", ""],
+    ["wait_max", "Pause, at most", 1, 600, "s", "A random pause in this range between rounds"],
     ["parallel", "Seat maps at once", 1, 8, "", "More is faster but needs more CPU. 4 suits a 2-CPU VM"]]],
   ["History and alerts", [
     ["keep_days", "Keep checks for", 1, 90, "days", "Older checks and log lines are deleted. Alerts are kept"],

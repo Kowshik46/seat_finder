@@ -96,7 +96,8 @@ with tempfile.TemporaryDirectory() as tmp:
                      "movies": [{"name": "M", "keywords": [], "dates": ["20261216"],
                                  "skip": {"A": ["20261216", "20261230"], "Gone": ["20261216"]}}]})
     assert json.load(open(d.CONFIG))["movies"][0]["skip"] == {"A": ["20261216"]}
-for bad in ({"together": 0}, {"back": 101}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"},
+d.apply_settings(json.loads(json.dumps(c)), {**s, "wait_min": 1, "wait_max": 5})  # a 1 s pause is allowed
+for bad in ({"together": 0}, {"back": 101}, {"wait_min": 0}, {"wait_min": 30, "wait_max": 20}, {"parallel": 2.5}, {"keep_days": True}, {"ntfy_topic": "a b"},
             {"gv_code": "ABC123XYZ"}, {"gv_code": "bad code!", "email": "a@b.co", "phone": "7095221880"},
             {"gv_code": "ABC123XYZ", "email": "a@b.co", "phone": "123"}):  # a voucher needs email + 10 digit phone
     try:
@@ -125,4 +126,8 @@ with tempfile.TemporaryDirectory() as tmp:  # times survive a save, and no windo
     saved = json.load(open(d.CONFIG))["cinemas"]
     assert saved[0]["times"] == {"from": "00:00", "to": "02:00"} and "times" not in saved[1]
     assert [t["times"] for t in w.expand({**json.load(open(d.CONFIG))})] == [{"from": "00:00", "to": "02:00"}, None]
+# saving a voucher re-checks seats already alerted about; clearing it or saving other settings doesn't
+bk = lambda code: {"booking": {"gv_code": code}}
+assert w.voucher_added({}, bk("ABC123")) and w.voucher_added(bk("OLD123"), bk("ABC123"))
+assert not w.voucher_added(bk("ABC123"), bk("ABC123")) and not w.voucher_added(bk("ABC123"), bk("")) and not w.voucher_added({}, {})
 print("ok")

@@ -348,6 +348,12 @@ def seat_points(rows, ys, block, rect, size):
     return [(rect["x"] + x * sx, rect["y"] + ys[row - 1] * sy) for x, _ in rows[row - 1][start:start + together]]
 
 
+def voucher_added(old, new):
+    """Was a (different) voucher saved? Then seats already alerted about are worth another look, to book them."""
+    code = new.get("booking", {}).get("gv_code")
+    return bool(code) and code != old.get("booking", {}).get("gv_code")
+
+
 def spend_voucher():
     """The code is single use: forget it once Pay Now was pressed, so no second show is bought with it."""
     CFG["booking"]["gv_code"] = ""
@@ -366,12 +372,11 @@ async def book(page, sw, together, dry=False):
             return
         step = "opening the seat map"
         try:
-            try:
-                await page.fill("input[type=range]", str(together), timeout=4000)  # the "how many seats" slider
-            except Exception:
-                pass  # the "how many seats" box wasn't there; the default may already be right
+            await page.fill("input[type=range]", str(together), timeout=15000)  # the "how many seats" slider
             await page.click("text=Select Seats", timeout=5000)
             await page.wait_for_timeout(3000)
+            if not await page.locator(f"text=/^\\s*{together} Tickets?\\s*$/").count():  # shown top right; BMS starts at 2
+                raise RuntimeError(f"the page didn't switch to {together} ticket(s)")
             step = "choosing seats"
             ys = []
             w, h, b64 = await page.evaluate(CANVAS_JS)
@@ -542,7 +547,7 @@ async def main():
             user_data_dir=CFG.get("profile_dir", "./browser_profile"),
             headless=CFG.get("headless", False),
             channel=CFG.get("browser_channel") or None,  # "chrome" to use installed Chrome
-            viewport={"width": 1366, "height": 900},
+            viewport={"width": 1366, "height": 1800},  # tall: BMS clips the seat map to the page, which hid a big hall's front rows
             locale="en-IN",
             args=["--disable-blink-features=AutomationControlled"],
         )
@@ -576,7 +581,9 @@ async def main():
             if CFG_PATH.stat().st_mtime != cfg_mtime:  # config changed (e.g. from the dashboard): pick it up
                 if cfg_mtime is not None:
                     try:
-                        CFG = json.loads(CFG_PATH.read_text())
+                        old, CFG = CFG, json.loads(CFG_PATH.read_text())
+                        if voucher_added(old, CFG):
+                            seat_states.clear()
                         NOTIFY = CFG.get("notify", {})
                     except ValueError as e:
                         log(f"config.json unreadable, keeping old settings: {e}")
