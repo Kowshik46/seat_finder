@@ -33,7 +33,8 @@ midnight = {"EventName": "Doomsday", "EventCode": "ET1", "ShowTimes": [  # Prasa
     sh("1", "12:05 AM", "", "SCREEN 2"), sh("2", "12:05 AM", "Infinity Vision 3D/BARCO 4K LASER", "SCREEN 3"),
     sh("3", "12:05 AM", "Infinity Vision 3D", "SCREEN 1"), sh("4", "12:05 AM", "", "SCREEN 5"), sh("5", "08:00 AM", "PCX", "SCREEN 6")]}
 assert [s["sid"] for s in w.find_shows(midnight, ["Doomsday"], ["Barco"], "20261217")] == ["2"]
-assert sorted(s["sid"] for s in w.find_shows(midnight, ["Doomsday"], ["Barco"], "20261217", {"from": "00:00", "to": "02:00"})) == ["1", "2", "3", "4"]
+assert [s["sid"] for s in w.find_shows(midnight, ["Doomsday"], ["Barco"], "20261217", {"from": "00:00", "to": "02:00"})] == ["2"]  # screens still apply
+assert sorted(s["sid"] for s in w.find_shows(midnight, ["Doomsday"], [], "20261217", {"from": "00:00", "to": "02:00"})) == ["1", "2", "3", "4"]
 assert w.in_window("12:55 AM", {"from": "00:00", "to": "02:00"}) and not w.in_window("12:55 PM", {"from": "00:00", "to": "02:00"})
 assert w.in_window("01:00 AM", {"from": "22:00", "to": "02:00"}) and w.in_window("11:30 PM", {"from": "22:00", "to": "02:00"}) and not w.in_window("03:00 AM", {"from": "22:00", "to": "02:00"})
 assert w.in_window("whenever", {"from": "00:00", "to": "01:00"}) and w.in_window("06:00 PM", None)
@@ -70,6 +71,9 @@ assert [t["name"] for t in w.expand(cfg)] == ["N - A - 17/12", "M - B - 16/12", 
 # one date can be switched off at one cinema
 cfg["movies"] = [{"name": "M", "keywords": ["m"], "dates": ["20261216", "20261217"], "skip": {"A": ["20261216"]}}]
 assert [t["name"] for t in w.expand(cfg)] == ["M - A - 17/12", "M - B - 16/12", "M - B - 17/12"]
+# "All screens" on a cinema drops its screen filter but keeps the words
+cfg["cinemas"][0].update(screens=["HDR"], all_screens=True); cfg["cinemas"][1]["screens"] = ["HDR"]
+assert [t["screens"] for t in w.expand(cfg)] == [None, ["HDR"], ["HDR"]]
 # old seat checks and log lines are cleaned up, alerts and recent rows stay
 w.DB = __import__("sqlite3").connect(":memory:", isolation_level=None)
 w.DB.executescript("CREATE TABLE seats (ts TEXT, name TEXT, url TEXT, status TEXT, free INT, good INT);"
@@ -78,6 +82,10 @@ w.DB.executescript("CREATE TABLE seats (ts TEXT, name TEXT, url TEXT, status TEX
                    "INSERT INTO logs VALUES ('2020-01-01 00:00:00','old line'), ('2020-01-01 00:00:00','ALERT: Good seats | x'), (datetime('now','localtime'),'new');")
 w.prune(7)
 assert w.DB.execute("SELECT COUNT(*) FROM seats").fetchone()[0] == 1
+# the heartbeat records which seat maps the last round watched (the dashboard shows only those)
+w.DB.execute("CREATE TABLE heartbeat (id INTEGER PRIMARY KEY, pid INT, started TEXT, last_round TEXT, rounds INT, status TEXT, watching TEXT)")
+w.heartbeat("running"); w.heartbeat(round_done=True, watching=["u1", "u2"])
+assert w.DB.execute("SELECT rounds, watching FROM heartbeat").fetchone() == (1, '["u1", "u2"]')
 assert [m for m, in w.DB.execute("SELECT msg FROM logs WHERE msg != 'new' AND msg NOT LIKE 'cleaned%'")] == ["ALERT: Good seats | x"]
 # dashboard Settings: round-trip into config.json fields, and bad values are refused
 import dashboard as d
@@ -122,10 +130,11 @@ with tempfile.TemporaryDirectory() as tmp:  # times survive a save, and no windo
     d.CONFIG = f"{tmp}/c.json"
     open(d.CONFIG, "w").write("{}")
     mv = [{"name": "M", "keywords": [], "dates": ["20261217"]}]
-    d.save_tracking({"cinemas": [{"name": "A", "url": "https://in.bookmyshow.com/cinemas/c/s/buytickets/AB/", "times": {"from": "00:00", "to": "02:00"}},
+    d.save_tracking({"cinemas": [{"name": "A", "url": "https://in.bookmyshow.com/cinemas/c/s/buytickets/AB/", "times": {"from": "00:00", "to": "02:00"}, "all_screens": True},
                                  {"name": "B", "url": "https://in.bookmyshow.com/cinemas/c/s/buytickets/CD/"}], "movies": mv})
     saved = json.load(open(d.CONFIG))["cinemas"]
     assert saved[0]["times"] == {"from": "00:00", "to": "02:00"} and "times" not in saved[1]
+    assert saved[0]["all_screens"] is True and "all_screens" not in saved[1]
     assert [t["times"] for t in w.expand({**json.load(open(d.CONFIG))})] == [{"from": "00:00", "to": "02:00"}, None]
 # saving a voucher re-checks seats already alerted about; clearing it or saving other settings doesn't
 bk = lambda code: {"booking": {"gv_code": code}}

@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS heartbeat (id INTEGER PRIMARY KEY CHECK (id = 1), pid
 CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, ts TEXT, kind TEXT, input TEXT, status TEXT, result TEXT);
 CREATE INDEX IF NOT EXISTS seats_url ON seats (url);  -- the dashboard looks up history per show
 """)
+try:  # added later: seat-map urls watched in the last round, so the dashboard shows only those
+    DB.execute("ALTER TABLE heartbeat ADD COLUMN watching TEXT")
+except sqlite3.OperationalError:
+    pass  # already there
 
 
 def prune(keep_days):
@@ -58,13 +62,13 @@ def prune(keep_days):
         log(f"cleaned up {n} rows older than {keep_days} days")
 
 
-def heartbeat(status=None, round_done=False):
-    """Single-row service status: started/running/stopped + last completed round."""
+def heartbeat(status=None, round_done=False, watching=()):
+    """Single-row service status: started/running/stopped + last completed round and the seat maps it watched."""
     now = datetime.now().isoformat(" ", "seconds")
     if status == "running":
-        DB.execute("INSERT OR REPLACE INTO heartbeat VALUES (1, ?, ?, NULL, 0, 'running')", (os.getpid(), now))
+        DB.execute("INSERT OR REPLACE INTO heartbeat (id, pid, started, last_round, rounds, status) VALUES (1, ?, ?, NULL, 0, 'running')", (os.getpid(), now))
     elif round_done:
-        DB.execute("UPDATE heartbeat SET last_round = ?, rounds = rounds + 1 WHERE id = 1", (now,))
+        DB.execute("UPDATE heartbeat SET last_round = ?, rounds = rounds + 1, watching = ? WHERE id = 1", (now, json.dumps(list(watching))))
     elif status:
         DB.execute("UPDATE heartbeat SET status = ? WHERE id = 1 AND pid = ?", (status, os.getpid()))
 
@@ -158,8 +162,7 @@ def in_window(show_time, times):
 
 def find_shows(state, keywords, screens, date, times=None):
     """Shows on `date` whose EventName matches a keyword, whose screen label/name matches `screens` (any if empty)
-    and whose start time is inside the `times` window (any if empty). With a window, `screens` is ignored: a midnight
-    premiere is often on several screens at once, and you want all of them."""
+    and whose start time is inside the `times` window (any if empty). Both filters apply together."""
     out = {}
     for ev in _walk(state):
         if "EventCode" not in ev or not isinstance(ev.get("ShowTimes"), list):
@@ -168,8 +171,8 @@ def find_shows(state, keywords, screens, date, times=None):
             continue
         for st in ev["ShowTimes"]:
             label = f"{st.get('Attributes', '')} {st.get('ScreenName', '')}"
-            if st.get("ShowDateCode", date) != date or screens and not times and not any(x.lower() in label.lower() for x in screens) \
-                    or not in_window(st.get("ShowTime", ""), times):  # a time window (premiere) means every screen
+            if st.get("ShowDateCode", date) != date or screens and not any(x.lower() in label.lower() for x in screens) \
+                    or not in_window(st.get("ShowTime", ""), times):
                 continue
             out[st["SessionId"]] = {"code": ev["EventCode"], "sid": st["SessionId"], "time": st.get("ShowTime", ""),
                                     "label": st.get("Attributes") or st.get("ScreenName", ""), "date": date}
@@ -597,7 +600,7 @@ async def lookup_movie(new_tab, job):
         for name, n in page_summary(st, d)["movies"].items():
             ev = found.setdefault(name, {"name": name, "match": all(w in _words(name) for w in q), "at": {}, "on_screens": 0})
             ev["at"][c["name"]] = ev["at"].get(c["name"], 0) + n
-            ev["on_screens"] += len(find_shows(st, [name], c.get("screens"), d, c.get("times")))
+            ev["on_screens"] += len(find_shows(st, [name], None if c.get("all_screens") else c.get("screens"), d, c.get("times")))
     events = sorted(found.values(), key=lambda e: (not e["match"], -sum(e["at"].values())))
     return {"query": job["query"], "dates": job["dates"], "events": events, "failed": sorted(set(failed))}
 
@@ -643,7 +646,7 @@ def expand(cfg):
                     "name": f"{m['name']} - {c['name']} - {d[6:]}/{d[4:6]}",
                     "url": c["url"] + d,
                     "keywords": m["keywords"],
-                    "screens": c.get("screens"), "times": c.get("times"),
+                    "screens": None if c.get("all_screens") else c.get("screens"), "times": c.get("times"),
                     "date": d, "movie": m["name"], "cinema": c["name"],
                 })
     return out
@@ -674,6 +677,7 @@ async def main():
             return await load_state(await tab(url), url)
 
         seat_states, blocked, known, loaded = {}, {}, set(), set()  # blocked: url -> rounds in a row; loaded: read OK once
+        found = {}  # target name -> seat-map urls its page last showed
         sem = asyncio.Semaphore(parallel)
 
         async def seats(i, sw):
@@ -719,12 +723,14 @@ async def main():
             for t in targets:
                 st = states[t["url"]]
                 if st == "BLOCKED":
-                    continue
+                    continue  # its shows stay in `found` from the last round it loaded
+                found[t["name"]] = []
                 shows = find_shows(st, t["keywords"], t.get("screens"), t["date"], t.get("times")) if st else []
                 if not shows:
                     log(f"{t['name']}: no matching shows yet")
                 for sh in shows:
                     u = seat_url(t["url"], sh)
+                    found[t["name"]].append(u)
                     watch[u] = {"name": f"{t['movie']} - {t['cinema']} - {sh['date'][6:]}/{sh['date'][4:6]} {sh['time']} {sh['label']}", "url": u}
                     if u not in known:
                         known.add(u)
@@ -735,7 +741,7 @@ async def main():
             loaded |= {u for u, st in states.items() if st and st != "BLOCKED"}
             defaults = CFG.get("seat_defaults", {})
             await asyncio.gather(*(seats(i, {**defaults, **sw}) for i, sw in enumerate(watch.values())))
-            heartbeat(round_done=True)
+            heartbeat(round_done=True, watching=[*watch, *(u for t in targets for u in found.get(t["name"], []))])
             await asyncio.sleep(random.uniform(lo, hi))
 
 

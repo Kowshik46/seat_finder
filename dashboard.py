@@ -175,7 +175,8 @@ def save_tracking(body):
         if not c["name"].strip():
             raise ValueError("a cinema needs a name")
         cinemas.append({"name": c["name"].strip(), "url": cinema_url(c["url"]), "screens": _strs(c.get("screens", [])),
-                        "enabled": c.get("enabled") is not False, **({"times": t} if (t := _times(c.get("times"))) else {})})
+                        "enabled": c.get("enabled") is not False, **({"all_screens": True} if c.get("all_screens") is True else {}),
+                        **({"times": t} if (t := _times(c.get("times"))) else {})})
     movies = []
     for m in body["movies"]:
         if not m["name"].strip():
@@ -412,7 +413,7 @@ input.datepick{width:136px;height:24px;font-size:12px;padding:0 6px;border-radiu
 .field input[type=number]{width:72px;text-align:right;font-variant-numeric:tabular-nums}
 .field input[type=text],.field input[type=password]{width:180px}
 .field>button{justify-self:start}
-.times{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:12px;margin-top:6px}.times input{width:104px}
+.times{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:12px;margin-top:6px}.times input[type=time]{width:104px}
 .field .hint{grid-column:1/-1}
 .err{color:var(--bad);font-size:13px;margin:0}
 .working{display:flex;gap:8px;align-items:center;color:var(--fg2);font-size:13px}
@@ -519,7 +520,9 @@ async function refresh() {
     if (m.enabled !== false && c.enabled !== false && isOn(m, c, d)) on.add(`${m.name} - ${c.name} - ${d.slice(6)}/${d.slice(4, 6)}`);
   // shows the watcher stopped seeing (off BookMyShow, moved screen, or outside a cinema's time window) for 10+ min while it kept running are dropped
   const lastRound = data.service.last_round ? tsDate(data.service.last_round) : null;
+  const watching = data.service.watching ? new Set(JSON.parse(data.service.watching)) : null;  // what the last round watched
   const live = data.shows.filter(s => { const [m, c, rest = ""] = s.name.split(" - ");
+    if (watching && data.service.state === "running") return watching.has(s.url) && on.has(`${m} - ${c} - ${rest.slice(0, 5)}`);
     return on.has(`${m} - ${c} - ${rest.slice(0, 5)}`) && !(lastRound && (lastRound - tsDate(s.ts)) / 1000 > 600); });
   const shows = live;
   const good = live.filter(s => s.good > 0).length;
@@ -672,7 +675,10 @@ function renderTracking(t) {
   if (!t.cinemas.length) cn.append(h("p", {class: "hint"}, "No cinemas yet"));
   t.cinemas.forEach((c, i) => {
     const scr = h("input", {type: "text", value: (c.screens || []).join(", "), placeholder: "Every screen", "aria-label": "Screens at " + c.name,
-      title: "Words to match in the screen name, comma separated", onchange: e => { c.screens = split(e.target.value); save(); }});
+      title: "Words to match in the screen name, comma separated", disabled: !!c.all_screens, onchange: e => { c.screens = split(e.target.value); save(); }});
+    const all = h("label", {class: "times", title: "Watch every screen at " + c.name + ", whatever the box says"},
+      h("input", {type: "checkbox", class: "switch", checked: !!c.all_screens, "aria-label": "All screens at " + c.name,
+        onchange: e => { if (e.target.checked) c.all_screens = true; else delete c.all_screens; save(); }}), "All screens");
     const tin = k => h("input", {type: "time", value: c.times?.[k] || "", "aria-label": `Show ${k} time at ${c.name}`});
     const [t0, t1] = [tin("from"), tin("to")];
     const setTimes = () => {
@@ -681,12 +687,12 @@ function renderTracking(t) {
       save();
     };
     t0.onchange = t1.onchange = setTimes;
-    const times = h("span", {class: "times", title: "Only shows that start in this window. Empty = any time. Midnight premiere? Try 00:00 to 02:00. With a window, every screen counts, not just the ones above"}, "Shows from", t0, "to", t1);
+    const times = h("span", {class: "times", title: "Only shows that start in this window. Empty = any time. Midnight premiere? Try 00:00 to 02:00. Only the screens above are watched, unless All screens is on"}, "Shows from", t0, "to", t1);
     const open = h("a", {class: "ico-link", href: c.url + (t.movies[0]?.dates[0] || ""), target: "_blank", rel: "noopener", title: "Open on BookMyShow", "aria-label": "Open " + c.name + " on BookMyShow"}, icon("link"));
     open.style.cssText = "display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;color:var(--mute);border-radius:8px";
     cn.append(trow(c, h("span", {}, c.name),
       [open, button("trash", "Stop tracking " + c.name, () => confirm(`Stop tracking ${c.name}?`) && (t.cinemas.splice(i, 1), save()))],
-      [scr, times]));
+      [scr, all, times]));
   });
   renderSettings(t.settings);
 }
